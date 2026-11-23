@@ -7,8 +7,8 @@ de Visual Studio Code.
 - Langage : C11 (avertissements `-Wall -Wextra -Wpedantic` actifs)
 - Build : CMake ≥ 3.13
 - Débogage : GDB (`launch.json` fourni)
-- Cible : Raspberry Pi OS (Debian) sur Pi Model B Rev 2 — tout Linux ARM
-  fonctionnant nativement sur le Pi convient.
+- Cible : **DietPi** sur Pi Model B Rev 2 — tout Linux ARM fonctionnant
+  nativement sur le Pi convient (le code est indépendant de la distribution).
 
 ---
 
@@ -16,13 +16,17 @@ de Visual Studio Code.
 
 ### 1.1 Activer SSH sur le Pi
 
+Sous DietPi, SSH est proposé dès la première installation (outil
+`dietpi-firstrun`). Pour le vérifier ou changer ses réglages :
+
 ```bash
-sudo raspi-config nonint do_ssh 0        # 0 = activer
+sudo dietpi-config          # Advanced Options → SSH
+                             # (choix du serveur, port, activation)
 sudo systemctl enable --now ssh
 ```
 
-Ou, depuis une carte SD préparée : crée un fichier vide nommé `ssh` à la
-racine de la partition `boot` avant le premier démarrage.
+> Alternative : éditer `/boot/dietpi.txt` avant le premier démarrage
+> (`CONFIG_SSH_TARGET_PORT=22`) pour forcer la configuration.
 
 ### 1.2 Trouver l'adresse IP du Pi
 
@@ -32,10 +36,11 @@ Sur le Pi (clavier + écran) :
 ip a | grep inet
 ```
 
-Ou depuis le PC, si `raspberrypi.local` est résolu (mDNS) :
+Ou depuis le PC, si le Pi est résolu par mDNS — le nom d'hôte DietPi par
+défaut est `DietPi`, donc `dietpi.local` (sauf si vous l'avez renommé) :
 
 ```bash
-ping raspberrypi.local
+ping dietpi.local
 ```
 
 ### 1.3 Installer les paquets nécessaires (sur le Pi)
@@ -45,7 +50,8 @@ sudo apt update
 sudo apt install -y build-essential cmake gdb git
 ```
 
-`build-essential` fournit `gcc`, `make` et les headers libc.
+`build-essential` fournit `gcc`, `make` et les headers libc. DietPi étant
+basé sur Debian, `apt` fonctionne comme sur Raspberry Pi OS.
 
 ---
 
@@ -55,9 +61,11 @@ Deux méthodes au choix.
 
 ### Option A — `scp` (copie directe)
 
+Sous DietPi, l'utilisateur par défaut est `dietpi` (et non `pi`) :
+
 ```bash
 # Depuis le PC, à la racine de PirfC :
-scp -r . pi@<IP_DU_PI>:~/PirfC
+scp -r . dietpi@<IP_DU_PI>:~/PirfC
 ```
 
 ### Option B — `git` (recommandé)
@@ -85,14 +93,14 @@ Fichier `%USERPROFILE%\.ssh\config` sur le PC (à créer s'il n'existe pas) :
 
 ```
 Host pirfpi
-    HostName <IP_DU_PI>     # ex. 192.168.1.42 ou raspberrypi.local
-    User pi
+    HostName <IP_DU_PI>     # ex. 192.168.1.42 ou dietpi.local
+    User dietpi             # utilisateur par défaut sous DietPi ('pi' sinon)
     Port 22
     IdentityFile ~/.ssh/id_ed25519    # optionnel (clé), sinon mot de passe
 ```
 
 > Astuce clé publique : `ssh-keygen -t ed25519` puis
-> `ssh-copy-id pi@<IP_DU_PI>` (ou copier le contenu de
+> `ssh-copy-id dietpi@<IP_DU_PI>` (ou copier le contenu de
 > `id_ed25519.pub` dans `~/.ssh/authorized_keys` sur le Pi) pour
 > éviter de taper le mot de passe à chaque connexion.
 

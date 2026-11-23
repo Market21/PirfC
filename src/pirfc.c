@@ -15,7 +15,9 @@ int pirfc_get_board_model(char *buf, unsigned size)
         return -1;
     }
 
-    /* Sur Raspberry Pi OS, le modèle de carte est exposé par le device tree. */
+    /* Le modèle de carte est exposé par le noyau via le device tree,
+       indépendamment de la distribution : présent aussi bien sous
+       Raspberry Pi OS que sous DietPi. */
     f = fopen("/proc/device-tree/model", "r");
     if (f == NULL) {
         return -1;
