@@ -1,0 +1,17 @@
+{
+    // Fichiers à exclure de l'explorateur
+    "files.exclude": {
+        "**/build": true
+    },
+    // Encodage et fins de ligne : le Pi travaille en UTF-8 / LF
+    "files.encoding": "utf8",
+    "files.eol": "\n",
+    // Formatage
+    "editor.formatOnSave": true,
+    "C_Cpp.clang_format_style": "Google",
+    // Répertoire de build CMake
+    "cmake.buildDirectory": "${workspaceFolder}/build",
+    "cmake.configureSettings": {
+        "CMAKE_BUILD_TYPE": "Debug"
+    }
+}

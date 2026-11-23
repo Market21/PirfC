@@ -1,0 +1,18 @@
+{
+    // IntelliSense : compilation native sur le Pi (gcc via Remote SSH)
+    "configurations": [
+        {
+            "name": "RaspberryPi-GCC",
+            "compilerPath": "/usr/bin/gcc",
+            "cStandard": "c11",
+            "intelliSenseMode": "gcc-x64",
+            "defines": [],
+            "includePath": [
+                "${workspaceFolder}/include",
+                "${workspaceFolder}/build"
+            ],
+            "compileCommands": "${workspaceFolder}/build/compile_commands.json"
+        }
+    ],
+    "version": 4
+}

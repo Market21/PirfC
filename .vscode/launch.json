@@ -1,0 +1,27 @@
+{
+    // Débogage avec gdb directement sur le Pi (Remote SSH)
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "PirfC (gdb)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/pirfc",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "/usr/bin/gdb",
+            "preLaunchTask": "pirfc-build",
+            "setupCommands": [
+                {
+                    "description": "Activer la mise en forme pretty-printer",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ]
+        }
+    ]
+}

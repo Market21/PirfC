@@ -1,0 +1,20 @@
+# Build CMake
+build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+
+# Binaires et objets
+*.o
+*.a
+*.so
+pirfc
+
+# VS Code local (l'extension Remote SSH génère ses propres caches)
+.vscode/ipch/
+.vscode/*.log
+
+# Système
+.DS_Store
+Thumbs.db

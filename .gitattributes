@@ -1,0 +1,6 @@
+# Fichiers texte toujours en LF (compilation sur Raspberry Pi / Linux)
+* text=auto eol=lf
+
+# Binaires
+*.png binary
+*.jpg binary
