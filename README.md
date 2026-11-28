@@ -292,6 +292,33 @@ Le timing est assuré par une onde matérielle pigpio : pas de
 `nanosleep` en espace utilisateur, le signal reste exact même sur
 l'ARMv6. L'appel bloque pendant l'émission (~0,41 s).
 
+### Réception
+
+`pirfc_signal_receive(gpio, tampon, taille, delai_ms)` décode le
+signal reçu sur le GPIO d'un récepteur OOK 433 MHz, avec le même
+protocole. L'ancre de décodage est le séparateur de 9 zéros suivi de
+la sync `011` ; la trame des 7 × 12 bits est ensuite reconstruite et
+rendue au format hexa (21 chiffres) :
+
+```c
+char frame[22];
+
+/* Récepteur relié au GPIO 27 (broche physique 13) : */
+if (pirfc_signal_receive(27, frame, sizeof(frame), 5000) == 0) {
+    printf("Trame reçue : %s\n", frame);
+} else {
+    printf("Aucune trame valide en 5 s.\n");
+}
+```
+
+L'écoute se fait par fenêtres de 250 ms, chaque front horodaté par
+pigpiod : le décodage ne dépend pas de l'ordonnanceur Linux. Prévoir
+un délai d'au moins 500 ms — une émission dure 0,41 s (5 répétitions).
+
+> Test sans radio : relier directement le GPIO émetteur au GPIO
+> récepteur (masse commune), émettre puis recevoir. Les deux GPIO
+> peuvent être sur le même Pi.
+
 ## 8. Étapes suivantes
 
 - Ajouter l'**enregistrement des mesures** dans un fichier CSV ou l'envoi

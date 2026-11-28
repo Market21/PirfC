@@ -169,6 +169,160 @@ int pirfc_signal_send(int gpio, const char *frame_hex)
     return 0;
 }
 
+/* ---------------------------------------------------------------- */
+/* Réception : décodage Manchester depuis les fronts captés         */
+/* ---------------------------------------------------------------- */
+
+#define RX_MAX_EDGES      8192 /* fronts captés par fenêtre de 250 ms */
+#define RX_MIN_GAP_SLOTS  8    /* séparateur 9×0 + « 0 » du sync 011 */
+#define RX_SYNC_SLOTS     2    /* les deux « 1 » de la synchronisation */
+#define RX_MSG_SLOTS      (2 * SIG_MSG_BITS)           /* 24 demi-bits */
+#define RX_FRAME_SLOTS    (SIG_MESSAGES * RX_MSG_SLOTS) /* 7 × 24 */
+
+static volatile uint32_t rx_tick[RX_MAX_EDGES];
+static volatile unsigned rx_level[RX_MAX_EDGES];
+static volatile int rx_count;
+
+static void rx_edge(int pi, unsigned gpio, unsigned level, uint32_t tick)
+{
+    (void)pi;
+    (void)gpio;
+    if (rx_count < RX_MAX_EDGES) {
+        rx_tick[rx_count] = tick;
+        rx_level[rx_count] = level;
+        rx_count++;
+    }
+}
+
+/* Cherche une trame valide dans la capture courante (rx_*).
+ * Retourne 0 et remplit les 84 bits utiles (MSB en premier) si une
+ * trame complète est décodée, -1 sinon. */
+static int rx_decode(int *bits)
+{
+    int slots[RX_FRAME_SLOTS];
+    int nslots = 0;
+    int state = 0; /* 0 : cherche le silence, 1 : sync 011, 2 : données */
+    int i;
+
+    for (i = 0; i + 1 < rx_count; i++) {
+        uint32_t dur = rx_tick[i + 1] - rx_tick[i];
+        unsigned lvl = rx_level[i];
+        int k = (int)((dur + SIG_PULSE_US / 2) / SIG_PULSE_US);
+        int j;
+
+        if (k < 1) {
+            continue; /* parasite plus court qu'un demi-bit : ignoré */
+        }
+
+        if (state == 0) {
+            /* Attendre un niveau bas d'au moins 8 demi-bits : c'est le
+               séparateur de 9 zéros suivi du « 0 » de la synchronisation. */
+            if (lvl == 0 && k >= RX_MIN_GAP_SLOTS) {
+                state = 1;
+            }
+        } else if (state == 1) {
+            /* Attendre les deux « 1 » de la synchronisation (niveau haut,
+               soit 830 µs). Si le premier bit de donnée vaut 1, sa
+               première demi-période prolonge ce niveau haut : k vaut
+               alors 3, et ce demi-bit doit amorcer les données. */
+            if (lvl == 1 && (k == RX_SYNC_SLOTS || k == RX_SYNC_SLOTS + 1)) {
+                nslots = 0;
+                if (k == RX_SYNC_SLOTS + 1) {
+                    slots[nslots++] = 1;
+                }
+                state = 2;
+            } else {
+                state = 0; /* ce n'était pas une synchronisation */
+            }
+        } else {
+            /* Données Manchester : accumuler les demi-bits de niveau. */
+            for (j = 0; j < k && nslots < RX_FRAME_SLOTS; j++) {
+                slots[nslots++] = (int)lvl;
+            }
+            if (nslots == RX_FRAME_SLOTS) {
+                int b;
+
+                for (b = 0; b < SIG_MESSAGES * SIG_MSG_BITS; b++) {
+                    if (slots[2 * b] == 0 && slots[2 * b + 1] == 1) {
+                        bits[b] = 0;
+                    } else if (slots[2 * b] == 1 && slots[2 * b + 1] == 0) {
+                        bits[b] = 1;
+                    } else {
+                        state = 0; /* séquence invalide : on repart */
+                        nslots = 0;
+                        break;
+                    }
+                }
+                if (b == SIG_MESSAGES * SIG_MSG_BITS) {
+                    return 0;
+                }
+            }
+        }
+    }
+    return -1;
+}
+
+int pirfc_signal_receive(int gpio, char *frame_hex, unsigned size,
+                         unsigned timeout_ms)
+{
+    static const char hexdigits[] = "0123456789ABCDEF";
+    int bits[SIG_MESSAGES * SIG_MSG_BITS];
+    unsigned waited = 0;
+
+    if (frame_hex == NULL || size < SIG_MESSAGES * SIG_MSG_DIGITS + 1) {
+        return -1;
+    }
+
+    if (g_sig_pi < 0) {
+        g_sig_pi = pigpio_start(NULL, NULL);
+        if (g_sig_pi < 0) {
+            g_sig_pi = -1;
+            return -1;
+        }
+    }
+
+    set_mode(g_sig_pi, gpio, PI_INPUT);
+    set_pull_up_down(g_sig_pi, gpio, PI_PUD_OFF);
+
+    /* Capture par fenêtres de 250 ms jusqu'au délai demandé : une
+       fenêtre contient plusieurs répétitions de la trame (82 ms). */
+    while (waited < timeout_ms) {
+        int cb;
+        unsigned slice = timeout_ms - waited;
+
+        if (slice > 250u) {
+            slice = 250u;
+        }
+
+        rx_count = 0;
+        cb = callback(g_sig_pi, gpio, EITHER_EDGE, rx_edge);
+        if (cb < 0) {
+            return -1;
+        }
+        sig_sleep_us((long)slice * 1000L);
+        callback_cancel(cb);
+        sig_sleep_us(2000); /* laisser le thread du callback finir */
+
+        if (rx_decode(bits) == 0) {
+            int d;
+
+            for (d = 0; d < SIG_MESSAGES * SIG_MSG_DIGITS; d++) {
+                int v = 0;
+                int b;
+
+                for (b = 0; b < 4; b++) {
+                    v = (v << 1) | bits[d * 4 + b];
+                }
+                frame_hex[d] = hexdigits[v];
+            }
+            frame_hex[SIG_MESSAGES * SIG_MSG_DIGITS] = '\0';
+            return 0;
+        }
+        waited += slice;
+    }
+    return -1; /* rien de valide capté pendant le délai imparti */
+}
+
 void pirfc_signal_cleanup(void)
 {
     if (g_sig_pi >= 0) {

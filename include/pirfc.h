@@ -78,6 +78,35 @@ int pirfc_dht11_read(int *temp, int *hum);
 int pirfc_signal_send(int gpio, const char *frame_hex);
 
 /**
+ * @brief Reçoit une trame radio Manchester sur le GPIO donné.
+ *
+ * Écoute le GPIO relié à un récepteur OOK 433 MHz et attend une trame
+ * conforme au protocole décrit pour pirfc_signal_send (séparateur de
+ * 9 zéros, sync 011, 7 messages de 12 bits Manchester, demi-bit de
+ * 415 µs). La première répétition valide suffit.
+ *
+ * La fonction bloque jusqu'à ce qu'une trame valide soit décodée ou
+ * que le délai expire. Les mesures sont captées par fenêtres de
+ * 250 ms ; prévoir un délai d'au moins 500 ms pour laisser plusieurs
+ * chances à l'émission (5 répétitions, ~82 ms chacune).
+ *
+ * Exemple :
+ *   char frame[22];
+ *   if (pirfc_signal_receive(27, frame, sizeof(frame), 5000) == 0) {
+ *       printf("Trame reçue : %s\n", frame);
+ *   }
+ *
+ * @param[in]  gpio         Numéro BCM du GPIO relié au récepteur.
+ * @param[out] frame_hex    Tampon de sortie : trame hexa (21 chiffres).
+ * @param[in]  size         Taille du tampon (au moins 22 octets).
+ * @param[in]  timeout_ms   Délai d'écoute maximal en millisecondes.
+ * @return 0 en cas de succès (frame_hex rempli), -1 en cas d'erreur
+ *         (pigpiod injoignable) ou de délai expiré sans trame valide.
+ */
+int pirfc_signal_receive(int gpio, char *frame_hex, unsigned size,
+                         unsigned timeout_ms);
+
+/**
  * @brief Termine l'accès à pigpiod pour l'émission radio.
  */
 void pirfc_signal_cleanup(void);
