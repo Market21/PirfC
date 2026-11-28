@@ -2,14 +2,14 @@
  * @file main.c
  * @brief Point d'entrée du projet PirfC
  */
-#include "pirfc.h"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 
+#include "pirfc.h"
+
 /* Période d'affichage : le DHT11 exige au moins 1 s entre deux mesures. */
-#define DHT11_PERIOD_S 2
+#define DHT11_PERIOD_S 1
 
 int main(void) {
   char model[128];
@@ -32,7 +32,8 @@ int main(void) {
   printf("DHT11 initialisé sur GPIO 4 (Ctrl+C pour arrêter).\n");
 
   /* Boucle principale : lecture et affichage toutes les 2 secondes. */
-  for (;;) {
+  for (int i = 0; i < 500;
+       i++) {  // Limit the number of iterations for demonstration
     int temp = 0;
     int hum = 0;
 

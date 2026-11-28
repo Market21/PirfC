@@ -50,4 +50,36 @@ void pirfc_dht11_cleanup(void);
  */
 int pirfc_dht11_read(int *temp, int *hum);
 
+/* ---------------------------------------------------------------- */
+/* Émission radio : trame encodée en Manchester                      */
+/* ---------------------------------------------------------------- */
+
+/**
+ * @brief Émet une trame radio encodée en Manchester sur le GPIO donné.
+ *
+ * La trame hexa contient 7 messages de 12 bits utiles, soit 21 chiffres
+ * hexa (préfixe « 0x » accepté, bits de poids fort en premier). Chaque
+ * message est précédé de la synchronisation 011 et encodé en Manchester
+ * (convention IEEE 802.3 : 1 = haut puis bas, 0 = bas puis haut) au
+ * rythme d'un demi-bit de 415 µs. La trame complète est émise 5 fois,
+ * les répétitions étant séparées par 9 bits à 0.
+ *
+ * Nécessite le daemon pigpiod actif (comme le DHT11). L'émission est
+ * pilotée par une onde matérielle pigpio : le timing est exact même sur
+ * l'ARMv6. La fonction bloque pendant toute l'émission (~0,41 s).
+ *
+ * Exemple : pirfc_signal_send(17, "ABC123DEF456789012345")
+ *
+ * @param[in] gpio        Numéro BCM du GPIO relié à l'émetteur.
+ * @param[in] frame_hex    Trame au format hexa (21 chiffres).
+ * @return 0 en cas de succès, -1 en cas d'erreur (format invalide,
+ *         pigpiod injoignable, échec de l'onde).
+ */
+int pirfc_signal_send(int gpio, const char *frame_hex);
+
+/**
+ * @brief Termine l'accès à pigpiod pour l'émission radio.
+ */
+void pirfc_signal_cleanup(void);
+
 #endif /* PIRFC_H */

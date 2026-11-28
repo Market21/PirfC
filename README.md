@@ -223,7 +223,8 @@ PirfC/
 │   └── pirfc.h             # API publique du projet
 ├── src/
 │   ├── main.c              # Point d'entrée
-│   └── pirfc.c             # Fonctions utilitaires (détection carte, ...)
+│   ├── pirfc.c             # Fonctions utilitaires (détection carte, DHT11)
+│   └── signal.c            # Émission radio Manchester (via pigpiod)
 ├── .vscode/
 │   ├── settings.json       # Réglages (format, LF/UTF-8, SSH FS)
 │   ├── c_cpp_properties.json  # IntelliSense (fichiers du Pi, C11)
@@ -264,7 +265,34 @@ sudo systemctl enable --now pigpiod   # sur le Pi, une seule fois
   horodatages d'impulsions fournis par pigpiod (checksum vérifié).
 - `src/main.c` : boucle principale — lecture et affichage toutes les 2 s.
 
-## 7. Étapes suivantes
+## 7. Émission radio (Manchester)
+
+`pirfc_signal_send(gpio, trame_hexa)` (implémentée dans `src/signal.c`)
+émet une trame radio sur le GPIO relié à un émetteur OOK 433 MHz :
+
+- la trame est émise **5 fois**, les répétitions séparées par **9 bits
+  à 0** ;
+- chaque trame contient **7 messages de 12 bits utiles** (24 bits sur
+  l'air, encodés en **Manchester** IEEE 802.3 : 1 = haut puis bas,
+  0 = bas puis haut) ;
+- chaque message est précédé de la synchronisation **011** ;
+- le demi-bit dure **415 µs**.
+
+La trame hexa contient les bits utiles : 7 × 12 = 84 bits, soit
+**21 chiffres hexa** (préfixe `0x` accepté) :
+
+```c
+/* Émetteur relié au GPIO 17 (broche physique 11) : */
+if (pirfc_signal_send(17, "ABC123DEF456789012345") != 0) {
+    fprintf(stderr, "Émission impossible (pigpiod ? format ?)\n");
+}
+```
+
+Le timing est assuré par une onde matérielle pigpio : pas de
+`nanosleep` en espace utilisateur, le signal reste exact même sur
+l'ARMv6. L'appel bloque pendant l'émission (~0,41 s).
+
+## 8. Étapes suivantes
 
 - Ajouter l'**enregistrement des mesures** dans un fichier CSV ou l'envoi
   à un serveur distant pour une surveillance continue.

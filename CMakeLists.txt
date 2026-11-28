@@ -21,6 +21,7 @@ add_compile_options(
 add_executable(pirfc
     src/main.c
     src/pirfc.c
+    src/signal.c
 )
 
 target_include_directories(pirfc PRIVATE
