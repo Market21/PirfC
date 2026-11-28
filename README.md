@@ -224,8 +224,9 @@ PirfC/
 │   └── pirfc.h             # API publique du projet
 ├── src/
 │   ├── main.c              # Point d'entrée
+│   ├── outils.c            # Journalisation CSV des trames reçues
 │   ├── pirfc.c             # Fonctions utilitaires (détection carte, DHT11)
-│   └── signal.c            # Émission radio Manchester (via pigpiod)
+│   └── signal.c            # Émission / réception Manchester (via pigpiod)
 ├── .vscode/
 │   ├── settings.json       # Réglages (format, LF/UTF-8, SSH FS)
 │   ├── c_cpp_properties.json  # IntelliSense (fichiers du Pi, C11)
@@ -343,6 +344,23 @@ Trame émise : ABC123DEF456789012345
 Réception 1 : ABC123DEF456789012345 (trame identique)
 ...
 ```
+
+### Journalisation des trames reçues
+
+Chaque trame reçue est enregistrée par `pirfc_outils_log_frame`
+(`src/outils.c`) dans le fichier `trames.log` (répertoire
+d'exécution), au format CSV : horodatage local, trame brute
+(7 × 24 bits Manchester, 42 chiffres hexa, sans les syncs 011) et
+données utiles (7 × 12 bits, 21 chiffres hexa) :
+
+```
+horodatage,trame_brute,donnees_utiles
+2026-11-28 22:14:03.123,34D25B69A78C1D2E5F3A6B7C,ABC123DEF456789012345
+```
+
+La trame brute est reconstruite à partir des données utiles : le
+décodage Manchester étant validé à la réception, elle correspond
+exactement à ce qui a été capté sur l'air.
 
 ## 8. Étapes suivantes
 

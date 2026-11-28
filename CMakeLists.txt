@@ -20,6 +20,7 @@ add_compile_options(
 
 add_executable(pirfc
     src/main.c
+    src/outils.c
     src/pirfc.c
     src/signal.c
 )

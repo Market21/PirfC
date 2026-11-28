@@ -106,6 +106,37 @@ int pirfc_signal_send(int gpio, const char *frame_hex);
 int pirfc_signal_receive(int gpio, char *frame_hex, unsigned size,
                          unsigned timeout_ms);
 
+/* ---------------------------------------------------------------- */
+/* Outils : journalisation des trames reçues                        */
+/* ---------------------------------------------------------------- */
+
+/**
+ * @brief Enregistre une trame reçue dans un journal CSV horodaté.
+ *
+ * Ajoute au fichier une ligne contenant :
+ *   - l'horodatage local (AAAA-MM-JJ HH:MM:SS.mmm) ;
+ *   - la trame brute : les 7 messages × 24 bits Manchester tels
+ *     qu'ils sont émis sur l'air (42 chiffres hexa, les syncs 011
+ *     ne sont pas comprises) ;
+ *   - les données utiles : 7 messages × 12 bits (21 chiffres hexa).
+ *
+ * Format d'une ligne :
+ *   horodatage,trame_brute,donnees_utiles
+ *   2026-11-28 22:14:03.123,34D2...,ABC123DEF456789012345
+ *
+ * Le fichier est créé avec une ligne d'en-tête s'il n'existe pas,
+ * puis complété à chaque appel. Le décodage de la trame brute est
+ * déterministe : il est reconstruit à partir des données utiles
+ * (Manchester IEEE 802.3, identique à l'émission).
+ *
+ * @param[in] path       Chemin du journal (ex. "trames.log").
+ * @param[in] frame_hex   Trame utile reçue (21 chiffres hexa, sortie
+ *                        de pirfc_signal_receive).
+ * @return 0 en cas de succès, -1 en cas d'erreur (trame mal formée,
+ *         fichier inaccessible, échec d'écriture).
+ */
+int pirfc_outils_log_frame(const char *path, const char *frame_hex);
+
 /**
  * @brief Termine l'accès à pigpiod pour l'émission radio.
  */

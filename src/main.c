@@ -20,6 +20,9 @@
 #define TX_PERIOD_S  3   /* pause entre deux émissions */
 #define RX_TIMEOUT_MS 2000 /* durée d'une écoute du récepteur */
 
+/* Journal des trames reçues (relatif au répertoire d'exécution). */
+#define LOG_PATH "trames.log"
+
 int main(void) {
   char model[128];
   pid_t pid;
@@ -93,6 +96,10 @@ int main(void) {
         } else {
           printf("Réception %u : %s (TRAME DIFFÉRENTE DE L'ATTENDUE)\n",
                  listen_nr, received);
+        }
+        /* Journalisation : trame brute + données utiles, horodatées. */
+        if (pirfc_outils_log_frame(LOG_PATH, received) != 0) {
+          fprintf(stderr, "Journalisation impossible dans %s\n", LOG_PATH);
         }
       } else {
         printf("Écoute %u : rien en %u ms.\n", listen_nr, RX_TIMEOUT_MS);
