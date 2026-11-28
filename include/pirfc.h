@@ -138,6 +138,19 @@ int pirfc_signal_receive(int gpio, char *frame_hex, unsigned size,
 int pirfc_outils_log_frame(const char *path, const char *frame_hex);
 
 /**
+ * @brief Génère une trame utile aléatoire (21 chiffres hexa).
+ *
+ * Les 84 bits utiles sont tirés au hasard (rand(), initialisé à la
+ * première invocation). Le résultat est directement utilisable avec
+ * pirfc_signal_send.
+ *
+ * @param[out] frame_hex  Tampon de sortie (au moins 22 octets).
+ * @param[in]  size        Taille du tampon.
+ * @return 0 en cas de succès, -1 si le tampon est trop petit.
+ */
+int pirfc_outils_random_frame(char *frame_hex, unsigned size);
+
+/**
  * @brief Termine l'accès à pigpiod pour l'émission radio.
  */
 void pirfc_signal_cleanup(void);

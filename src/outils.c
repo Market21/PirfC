@@ -1,19 +1,24 @@
 /**
  * @file outils.c
- * @brief Outils du projet PirfC : journalisation des trames reçues
+ * @brief Outils du projet PirfC : journalisation et trames aléatoires
  *
  * Chaque trame reçue est ajoutée à un journal CSV horodaté avec :
  *   - la trame brute : les 7 messages × 24 bits Manchester tels
  *     qu'ils sont émis sur l'air (42 chiffres hexa, les syncs 011
  *     n'en font pas partie) ;
  *   - les données utiles : les 7 messages × 12 bits (21 chiffres hexa).
+ *
+ * La génération aléatoire produit des données utiles directement
+ * utilisables avec pirfc_signal_send.
  */
 #include "pirfc.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 #define OUTILS_MESSAGES   7    /* messages par trame */
 #define OUTILS_MSG_BITS   12   /* bits utiles par message */
@@ -136,5 +141,26 @@ int pirfc_outils_log_frame(const char *path, const char *frame_hex)
     if (fclose(f) != 0 || i < 0) {
         return -1;
     }
+    return 0;
+}
+
+int pirfc_outils_random_frame(char *frame_hex, unsigned size)
+{
+    static const char hexdigits[] = "0123456789ABCDEF";
+    static int seeded = 0;
+    int d;
+
+    if (frame_hex == NULL || size < OUTILS_MESSAGES * OUTILS_MSG_DIGITS + 1) {
+        return -1;
+    }
+
+    if (!seeded) {
+        srand((unsigned)time(NULL) ^ (unsigned)getpid());
+        seeded = 1;
+    }
+    for (d = 0; d < OUTILS_MESSAGES * OUTILS_MSG_DIGITS; d++) {
+        frame_hex[d] = hexdigits[rand() % 16];
+    }
+    frame_hex[d] = '\0';
     return 0;
 }

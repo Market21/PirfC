@@ -197,14 +197,17 @@ cmake --build build
 ```
 
 Sortie attendue (voir section 7 : le programme effectue le test radio
-émission/réception, boucle infinie : `Ctrl+C` pour arrêter) :
+émission/réception avec des trames aléatoires, boucle infinie :
+`Ctrl+C` pour arrêter) :
 
 ```
 PirfC v0.1.0
 Carte : Raspberry Pi Model B Rev 2
 Test radio : émission GPIO 17, réception GPIO 27 (Ctrl+C pour arrêter).
-Trame émise : ABC123DEF456789012345
-Réception 0 : ABC123DEF456789012345 (trame identique)
+Trame émise : 48C1A03F52B6D9E470137
+Réception 0 : 48C1A03F52B6D9E470137 (identique à l'émission)
+Trame émise : 93FA2D64B0E7C815A2F3B
+Réception 1 : 93FA2D64B0E7C815A2F3B (identique à l'émission)
 ...
 ```
 
@@ -324,12 +327,13 @@ un délai d'au moins 500 ms — une émission dure 0,41 s (5 répétitions).
 ### Programme de test (src/main.c)
 
 Le programme principal implémente ce test : après un `fork()`, un
-processus émet la trame `ABC123DEF456789012345` sur le **GPIO 17**
-toutes les 3 s, pendant que l'autre écoute en continu sur le
-**GPIO 27** (écoutes de 2 s) et compare la trame reçue à la trame
-émise. La lecture du DHT11 est désactivée dans ce mode (bloc `#if 0`
-dans `main.c`, à réactiver pour revenir à la mesure température /
-humidité).
+processus **génère une trame aléatoire** (`pirfc_outils_random_frame`)
+et l'émet sur le **GPIO 17** toutes les 3 s, pendant que l'autre
+écoute en continu sur le **GPIO 27** (écoutes de 2 s). La trame
+attendue est publiée dans un **tube** avant chaque émission : le
+récepteur la compare à la trame décodée, puis la journalise dans
+`trames.log` (voir ci-dessous). La lecture du DHT11 est désactivée
+dans ce mode (bloc `#if 0` dans `main.c`).
 
 Sortie attendue (boucle directe GPIO 17 → GPIO 27) :
 
@@ -337,11 +341,11 @@ Sortie attendue (boucle directe GPIO 17 → GPIO 27) :
 PirfC v0.1.0
 Carte : Raspberry Pi Model B Rev 2
 Test radio : émission GPIO 17, réception GPIO 27 (Ctrl+C pour arrêter).
-Boucle directe : relier GPIO 17 à GPIO 27, masse commune.
-Trame émise : ABC123DEF456789012345
-Réception 0 : ABC123DEF456789012345 (trame identique)
-Trame émise : ABC123DEF456789012345
-Réception 1 : ABC123DEF456789012345 (trame identique)
+Trames aléatoires, comparées via un tube. Boucle directe : relier GPIO 17 à GPIO 27, masse commune.
+Trame émise : 48C1A03F52B6D9E470137
+Réception 0 : 48C1A03F52B6D9E470137 (identique à l'émission)
+Trame émise : 93FA2D64B0E7C815A2F3B
+Réception 1 : 93FA2D64B0E7C815A2F3B (identique à l'émission)
 ...
 ```
 
