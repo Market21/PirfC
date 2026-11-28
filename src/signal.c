@@ -36,6 +36,10 @@ static const int SIG_SYNC[3] = {0, 1, 1};
 
 static int g_sig_pi = -1; /* connexion pigpiod, réutilisée entre appels */
 
+/**
+ * @brief Attend le nombre de microsecondes demandé.
+ * @param[in] us  Durée d'attente, en microsecondes.
+ */
 static void sig_sleep_us(long us)
 {
     struct timespec ts;
@@ -45,7 +49,20 @@ static void sig_sleep_us(long us)
     nanosleep(&ts, NULL);
 }
 
-/* Ajoute une impulsion : niveau haut ou bas pendant SIG_PULSE_US. */
+/**
+ * @brief Ajoute une impulsion à l'onde en construction.
+ *
+ * Écrit une impulsion dans pulses[*count] : le GPIO passe au niveau
+ * demandé pendant SIG_PULSE_US µs (le masque complémentaire efface le
+ * niveau opposé, les autres GPIO ne sont pas touchés), puis incrémente
+ * *count. Les impulsions sont construites en séquence : l'émission
+ * complète est la concaténation des impulsions du tableau.
+ *
+ * @param[in,out] pulses  Tableau d'impulsions de l'onde.
+ * @param[in,out] count   Nombre d'impulsions déjà écrites.
+ * @param[in]     mask    Masque du GPIO émetteur (1 << gpio).
+ * @param[in]     level   Niveau demandé : 1 = haut, 0 = bas.
+ */
 static void sig_emit(gpioPulse_t *pulses, int *count, uint32_t mask, int level)
 {
     pulses[*count].gpioOn = level ? mask : 0;
@@ -54,7 +71,11 @@ static void sig_emit(gpioPulse_t *pulses, int *count, uint32_t mask, int level)
     (*count)++;
 }
 
-/* Valeur d'un chiffre hexa, -1 si le caractère est invalide. */
+/**
+ * @brief Convertit un chiffre hexadécimal en valeur numérique.
+ * @param[in] c  Caractère à convertir ('0'-'9', 'a'-'f', 'A'-'F').
+ * @return Valeur 0 à 15, -1 si le caractère est invalide.
+ */
 static int sig_hex_val(unsigned char c)
 {
     if (c >= '0' && c <= '9') {
@@ -69,6 +90,31 @@ static int sig_hex_val(unsigned char c)
     return -1;
 }
 
+/**
+ * @brief Émet une trame radio encodée en Manchester sur le GPIO donné.
+ *
+ * Déroulement :
+ *   1. connexion à pigpiod si nécessaire (paresseuse, partagée avec
+ *      pirfc_signal_receive) ;
+ *   2. validation de la trame hexa — 21 chiffres, préfixe « 0x »
+ *      accepté — et conversion en 84 bits utiles, poids fort en
+ *      premier ;
+ *   3. construction de l'onde complète : SIG_REPEATS répétitions de
+ *      la trame séparées par SIG_GAP_BITS bits à 0 ; chaque message
+ *      = sync 011 puis 12 bits Manchester (1 = haut puis bas,
+ *      0 = bas puis haut) ;
+ *   4. émission par onde matérielle pigpio (DMA) puis attente de la
+ *      fin de l'émission.
+ *
+ * Le timing est assuré par le matériel : aucune attente active en
+ * espace utilisateur. La fonction bloque pendant toute l'émission
+ * (~0,41 s) et remet le GPIO à 0 avant de rendre la main.
+ *
+ * @param[in] gpio       Numéro BCM du GPIO relié à l'émetteur.
+ * @param[in] frame_hex  Trame utile au format hexa (21 chiffres).
+ * @return 0 en cas de succès, -1 en cas d'erreur (trame invalide,
+ *         pigpiod injoignable, échec de construction de l'onde).
+ */
 int pirfc_signal_send(int gpio, const char *frame_hex)
 {
     gpioPulse_t pulses[SIG_MAX_PULSES];
@@ -180,10 +226,28 @@ int pirfc_signal_send(int gpio, const char *frame_hex)
 /* Ancre + syncs des messages 1 à 6 + données : 2 + 6×3 + 7×24 = 188 */
 #define RX_FRAME_SYMBOLS  (RX_SYNC_SLOTS + 6 * 3 + SIG_MESSAGES * 2 * SIG_MSG_BITS)
 
+/* Fronts capturés par le callback rx_edge pendant une fenêtre :
+   horodatage (tick pigpiod, en µs) et niveau de chaque front, plus le
+   nombre de fronts enregistrés. La soustraction non signée des ticks
+   gère naturellement le débordement 32 bits (toutes les ~72 min). */
 static volatile uint32_t rx_tick[RX_MAX_EDGES];
 static volatile unsigned rx_level[RX_MAX_EDGES];
 static volatile int rx_count;
 
+/**
+ * @brief Callback pigpiod : appelé à chaque front du GPIO récepteur.
+ *
+ * Stocke l'horodatage et le niveau du front dans rx_tick / rx_level,
+ * pour décodage différé par rx_decode. Appelée depuis le thread du
+ * callback de la bibliothèque : aucun verrou nécessaire, le décodage
+ * ne démarre qu'après callback_cancel() (aucune écriture concurrente).
+ * Les fronts sont ignorés une fois le tampon plein.
+ *
+ * @param[in] pi     Identifiant de connexion pigpiod (non utilisé).
+ * @param[in] gpio   GPIO concerné (non utilisé).
+ * @param[in] level  Niveau atteint par le front : 1 haut, 0 bas.
+ * @param[in] tick   Horodatage pigpiod du front, en microsecondes.
+ */
 static void rx_edge(int pi, unsigned gpio, unsigned level, uint32_t tick)
 {
     (void)pi;
@@ -195,9 +259,30 @@ static void rx_edge(int pi, unsigned gpio, unsigned level, uint32_t tick)
     }
 }
 
-/* Cherche une trame valide dans la capture courante (rx_*).
- * Retourne 0 et remplit les 84 bits utiles (MSB en premier) si une
- * trame complète est décodée, -1 sinon. */
+/**
+ * @brief Cherche et décode une trame valide dans la capture courante.
+ *
+ * Deux phases :
+ *   1. conversion des fronts (rx_tick / rx_level) en flux de
+ *      symboles : chaque niveau stable devient k symboles, k étant
+ *      la durée arrondie en demi-bits de 415 µs. Les parasites plus
+ *      courts qu'un demi-bit sont ignorés ; les silences longs
+ *      (récepteur au repos entre deux émissions) sont plafonnés pour
+ *      toujours présenter un séparateur exploitable ;
+ *   2. balayage du flux : une ancre — au moins 9 zéros suivis de
+ *      « 1 1 » (séparateur + sync 011) — amorce la trame, puis les
+ *      7 messages sont décodés : 24 symboles chacun (paire « 01 » =
+ *      0, paire « 10 » = 1), chacun des messages 1 à 6 devant être
+ *      précédé de la sync « 0 1 1 ». Toute paire invalide ou sync
+ *      manquante fait échouer la tentative et le balayage reprend à
+ *      la position suivante.
+ *
+ * L'ancre ne peut pas apparaître dans les données : 9 zéros
+ * consécutifs sont impossibles en Manchester.
+ *
+ * @param[out] bits  Les 84 bits utiles décodés (MSB en premier).
+ * @return 0 si une trame complète est décodée, -1 sinon.
+ */
 static int rx_decode(int *bits)
 {
     static int sym[RX_MAX_SYMBOLS]; /* niveau de chaque demi-bit */
@@ -288,6 +373,24 @@ static int rx_decode(int *bits)
     return -1;
 }
 
+/**
+ * @brief Reçoit une trame radio Manchester sur le GPIO donné.
+ *
+ * Écoute par fenêtres de 250 ms jusqu'au délai imparti. Chaque
+ * fenêtre : enregistrement du callback rx_edge sur les deux fronts,
+ * capture pendant la fenêtre, annulation du callback, puis tentative
+ * de décodage par rx_decode. Une fenêtre couvre plusieurs
+ * répétitions de la trame (une répétition dure ~82 ms) ; la première
+ * trame valide décodée est convertie en 21 chiffres hexa et rendue à
+ * l'appelant.
+ *
+ * @param[in]  gpio        Numéro BCM du GPIO relié au récepteur.
+ * @param[out] frame_hex   Tampon de sortie : trame utile (21 chiffres).
+ * @param[in]  size        Taille du tampon (au moins 22 octets).
+ * @param[in]  timeout_ms  Délai d'écoute maximal, en millisecondes.
+ * @return 0 en cas de succès (frame_hex rempli), -1 en cas d'erreur
+ *         (pigpiod injoignable) ou de délai expiré sans trame valide.
+ */
 int pirfc_signal_receive(int gpio, char *frame_hex, unsigned size,
                          unsigned timeout_ms)
 {
@@ -349,6 +452,13 @@ int pirfc_signal_receive(int gpio, char *frame_hex, unsigned size,
     return -1; /* rien de valide capté pendant le délai imparti */
 }
 
+/**
+ * @brief Termine l'accès à pigpiod pour l'émission et la réception.
+ *
+ * Ferme la connexion partagée par pirfc_signal_send et
+ * pirfc_signal_receive ; un appel ultérieur à l'une de ces fonctions
+ * la rouvrira automatiquement.
+ */
 void pirfc_signal_cleanup(void)
 {
     if (g_sig_pi >= 0) {
