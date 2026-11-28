@@ -174,10 +174,11 @@ int pirfc_signal_send(int gpio, const char *frame_hex)
 /* ---------------------------------------------------------------- */
 
 #define RX_MAX_EDGES      8192 /* fronts captés par fenêtre de 250 ms */
-#define RX_MIN_GAP_SLOTS  8    /* séparateur 9×0 + « 0 » du sync 011 */
-#define RX_SYNC_SLOTS     2    /* les deux « 1 » de la synchronisation */
-#define RX_MSG_SLOTS      (2 * SIG_MSG_BITS)           /* 24 demi-bits */
-#define RX_FRAME_SLOTS    (SIG_MESSAGES * RX_MSG_SLOTS) /* 7 × 24 */
+#define RX_MAX_SYMBOLS    4096 /* symboles (demi-bits) par fenêtre */
+#define RX_GAP_SLOTS      9    /* zéros du séparateur entre deux trames */
+#define RX_SYNC_SLOTS     2    /* les deux « 1 » de la synchronisation 011 */
+/* Ancre + syncs des messages 1 à 6 + données : 2 + 6×3 + 7×24 = 188 */
+#define RX_FRAME_SYMBOLS  (RX_SYNC_SLOTS + 6 * 3 + SIG_MESSAGES * 2 * SIG_MSG_BITS)
 
 static volatile uint32_t rx_tick[RX_MAX_EDGES];
 static volatile unsigned rx_level[RX_MAX_EDGES];
@@ -199,64 +200,89 @@ static void rx_edge(int pi, unsigned gpio, unsigned level, uint32_t tick)
  * trame complète est décodée, -1 sinon. */
 static int rx_decode(int *bits)
 {
-    int slots[RX_FRAME_SLOTS];
-    int nslots = 0;
-    int state = 0; /* 0 : cherche le silence, 1 : sync 011, 2 : données */
+    static int sym[RX_MAX_SYMBOLS]; /* niveau de chaque demi-bit */
+    int nsym = 0;
     int i;
+    int p;
 
-    for (i = 0; i + 1 < rx_count; i++) {
+    /* 1. Chaque niveau stable devient k symboles (k = durée arrondie
+       au nombre de demi-bits de 415 µs). Les parasites plus courts
+       qu'un demi-bit sont ignorés ; les silences longs (récepteur au
+       repos) sont ramenés à un séparateur, ce qui préserve l'ancre. */
+    for (i = 0; i + 1 < rx_count && nsym < RX_MAX_SYMBOLS - 32; i++) {
         uint32_t dur = rx_tick[i + 1] - rx_tick[i];
         unsigned lvl = rx_level[i];
         int k = (int)((dur + SIG_PULSE_US / 2) / SIG_PULSE_US);
         int j;
 
         if (k < 1) {
-            continue; /* parasite plus court qu'un demi-bit : ignoré */
+            continue;
+        }
+        if (k > 2 * RX_GAP_SLOTS) {
+            k = 2 * RX_GAP_SLOTS; /* silence prolongé */
+        }
+        for (j = 0; j < k && nsym < RX_MAX_SYMBOLS; j++) {
+            sym[nsym++] = (int)lvl;
+        }
+    }
+
+    /* 2. Cherche l'ancre d'une trame : au moins 9 zéros (séparateur +
+       « 0 » du sync) suivis de « 1 1 » (les deux « 1 » de la sync 011).
+       La trame suit : 24 symboles de données, et avant chacun des 6
+       messages suivants la synchronisation « 0 1 1 ». */
+    for (p = 0; p + RX_FRAME_SYMBOLS <= nsym; p++) {
+        int s = p + RX_SYNC_SLOTS;
+        int msg;
+        int ok = 1;
+
+        if (sym[p] != 1 || sym[p + 1] != 1) {
+            continue;
         }
 
-        if (state == 0) {
-            /* Attendre un niveau bas d'au moins 8 demi-bits : c'est le
-               séparateur de 9 zéros suivi du « 0 » de la synchronisation. */
-            if (lvl == 0 && k >= RX_MIN_GAP_SLOTS) {
-                state = 1;
-            }
-        } else if (state == 1) {
-            /* Attendre les deux « 1 » de la synchronisation (niveau haut,
-               soit 830 µs). Si le premier bit de donnée vaut 1, sa
-               première demi-période prolonge ce niveau haut : k vaut
-               alors 3, et ce demi-bit doit amorcer les données. */
-            if (lvl == 1 && (k == RX_SYNC_SLOTS || k == RX_SYNC_SLOTS + 1)) {
-                nslots = 0;
-                if (k == RX_SYNC_SLOTS + 1) {
-                    slots[nslots++] = 1;
-                }
-                state = 2;
-            } else {
-                state = 0; /* ce n'était pas une synchronisation */
-            }
-        } else {
-            /* Données Manchester : accumuler les demi-bits de niveau. */
-            for (j = 0; j < k && nslots < RX_FRAME_SLOTS; j++) {
-                slots[nslots++] = (int)lvl;
-            }
-            if (nslots == RX_FRAME_SLOTS) {
-                int b;
+        /* Compter les zéros qui précèdent l'ancre. */
+        {
+            int zeros = 0;
+            int q = p - 1;
 
-                for (b = 0; b < SIG_MESSAGES * SIG_MSG_BITS; b++) {
-                    if (slots[2 * b] == 0 && slots[2 * b + 1] == 1) {
-                        bits[b] = 0;
-                    } else if (slots[2 * b] == 1 && slots[2 * b + 1] == 0) {
-                        bits[b] = 1;
-                    } else {
-                        state = 0; /* séquence invalide : on repart */
-                        nslots = 0;
-                        break;
-                    }
-                }
-                if (b == SIG_MESSAGES * SIG_MSG_BITS) {
-                    return 0;
+            while (q >= 0 && sym[q] == 0 && zeros < RX_GAP_SLOTS) {
+                zeros++;
+                q--;
+            }
+            if (zeros < RX_GAP_SLOTS) {
+                continue;
+            }
+        }
+
+        for (msg = 0; msg < SIG_MESSAGES && ok; msg++) {
+            int b;
+
+            if (msg > 0) {
+                if (sym[s] == 0 && sym[s + 1] == 1 && sym[s + 2] == 1) {
+                    s += 3; /* sync 011 du message suivant */
+                } else {
+                    ok = 0;
+                    break;
                 }
             }
+            for (b = 0; b < SIG_MSG_BITS; b++) {
+                int a = sym[s + 2 * b];
+                int c = sym[s + 2 * b + 1];
+
+                if (a == 0 && c == 1) {
+                    bits[msg * SIG_MSG_BITS + b] = 0;
+                } else if (a == 1 && c == 0) {
+                    bits[msg * SIG_MSG_BITS + b] = 1;
+                } else {
+                    ok = 0; /* paire Manchester invalide */
+                    break;
+                }
+            }
+            if (ok) {
+                s += 2 * SIG_MSG_BITS;
+            }
+        }
+        if (ok) {
+            return 0;
         }
     }
     return -1;
