@@ -27,6 +27,12 @@ target_include_directories(pirfc PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+# DHT11 : accès GPIO via le daemon pigpiod (paquets pigpio + libpigpio-dev).
+target_link_libraries(pirfc PRIVATE pigpiod_if2)
+
+# nanosleep()/sleep() : déclarations POSIX requises avec -std=c11 strict.
+target_compile_definitions(pirfc PRIVATE _POSIX_C_SOURCE=200809L)
+
 # Debug : désactive l'optimisation pour faciliter le pas-à-pas
 set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -O0 -g3")
 

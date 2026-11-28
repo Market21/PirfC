@@ -56,11 +56,12 @@ ping dietpi.local
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential cmake gdb git
+sudo apt install -y build-essential cmake gdb git pigpio libpigpio-dev
 ```
 
-`build-essential` fournit `gcc`, `make` et les headers libc. DietPi étant
-basé sur Debian, `apt` fonctionne comme sur Raspberry Pi OS.
+`build-essential` fournit `gcc`, `make` et les headers libc. `pigpio`
+et `libpigpio-dev` sont nécessaires au lecteur DHT11 (voir section 6).
+DietPi étant basé sur Debian, `apt` fonctionne comme sur Raspberry Pi OS.
 
 ---
 
@@ -195,12 +196,15 @@ cmake --build build
 ./build/pirfc
 ```
 
-Sortie attendue :
+Sortie attendue (boucle infinie : `Ctrl+C` pour arrêter) :
 
 ```
 PirfC v0.1.0
 Carte : Raspberry Pi Model B Rev 2
-PirfC prêt.
+DHT11 initialisé sur GPIO 4 (Ctrl+C pour arrêter).
+Température : 21 °C   Humidité : 45 %
+Température : 21 °C   Humidité : 45 %
+...
 ```
 
 > Débogage en mode texte, sans VS Code :
@@ -228,14 +232,43 @@ PirfC/
 └── README.md
 ```
 
-## 6. Étapes suivantes
+## 6. Capteur DHT11 (GPIO 4)
 
-- Pour accéder aux **GPIO** du Pi Model B Rev 2 : installer
-  `libgpiod-dev` (`sudo apt install libgpiod-dev`) et décommenter/ajouter
-  dans `CMakeLists.txt` :
-  ```cmake
-  target_link_libraries(pirfc PRIVATE gpiod)
-  ```
-  puis ajouter le code dans `src/main.c` (les `TODO` indiquent les emplacements).
-- Pour les **requêtes système temps réel** : vérifier la présence de
-  `librpi-gpio` ou utiliser `pigpio` (`sudo apt install pigpio libpigpio-dev`).
+Le programme lit un capteur **DHT11** (température / humidité) connecté
+au **GPIO 4** (broche physique 7) et affiche les mesures toutes les 2 s.
+L'accès GPIO se fait par le daemon **pigpiod** : le programme n'a pas
+besoin des droits root, mais le daemon doit être actif :
+
+```bash
+sudo systemctl enable --now pigpiod   # sur le Pi, une seule fois
+```
+
+### Câblage du DHT11
+
+| DHT11 | Pi Model B Rev 2 (broche physique) |
+|---|---|
+| VCC (1) | 3,3 V — broche 1 |
+| DATA (2) | GPIO 4 — broche 7 |
+| GND (4) | Masse — broche 9 |
+
+> Les modules DHT11 à 3 broches embarquent déjà une résistance de
+> pull-up ; avec un capteur nu, ajouter une résistance de 4,7 à 10 kΩ
+> entre DATA et 3,3 V (le pull-up interne du Pi peut aussi suffire sur
+> des câbles courts).
+
+### Rôle de chaque fichier
+
+- `include/pirfc.h` : API du lecteur DHT11 (`pirfc_dht11_init`,
+  `pirfc_dht11_read`, `pirfc_dht11_cleanup`).
+- `src/pirfc.c` : implémentation — trame 40 bits décodée depuis les
+  horodatages d'impulsions fournis par pigpiod (checksum vérifié).
+- `src/main.c` : boucle principale — lecture et affichage toutes les 2 s.
+
+## 7. Étapes suivantes
+
+- Ajouter l'**enregistrement des mesures** dans un fichier CSV ou l'envoi
+  à un serveur distant pour une surveillance continue.
+- Pour d'autres **GPIO** : réutiliser les fonctions `pigpiod_if2` déjà
+  liées (`set_mode`, `gpio_write`, `callback`, ...).
+- Pour les **requêtes système temps réel** : évaluer `librpi-gpio` ou
+  le pilotage direct des registres (nécessite `/dev/gpiomem`).
