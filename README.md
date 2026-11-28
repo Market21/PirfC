@@ -1,14 +1,23 @@
 # PirfC
 
 Base de projet **C** pour **Raspberry Pi Model B Rev 2**, conçue pour être
-**compilée directement sur le Raspberry Pi** via l'extension **Remote - SSH**
-de Visual Studio Code.
+**compilée directement sur le Raspberry Pi**, pilotée depuis VS Code sur le
+PC en **SSH** : édition des fichiers via **SFTP** (extension *SSH FS* ou
+*Remote File*) et compilation / exécution / débogage dans le **terminal
+SSH**.
 
 - Langage : C11 (avertissements `-Wall -Wextra -Wpedantic` actifs)
-- Build : CMake ≥ 3.13
-- Débogage : GDB (`launch.json` fourni)
+- Build : CMake ≥ 3.13 (exécuté sur le Pi)
+- Débogage : GDB (`launch.json` fourni, GDB tourne sur le Pi via SSH)
 - Cible : **DietPi** sur Pi Model B Rev 2 — tout Linux ARM fonctionnant
   nativement sur le Pi convient (le code est indépendant de la distribution).
+
+> **Pourquoi pas l'extension Remote - SSH ?** Le « VS Code Server » qu'elle
+> installe sur la machine distante n'existe pas pour l'**ARMv6 32 bits** du
+> Pi Model B Rev 2 : la connexion ne peut pas s'établir. On reste donc en
+> SSH « classique » : VS Code tourne sur le PC, les fichiers sources sont
+> édités **directement sur le Pi** via SFTP, et toutes les commandes
+> (build, exécution, débogage) s'exécutent sur le Pi.
 
 ---
 
@@ -57,7 +66,8 @@ basé sur Debian, `apt` fonctionne comme sur Raspberry Pi OS.
 
 ## 2. Transférer le projet sur le Pi
 
-Deux méthodes au choix.
+C'est **cette copie sur le Pi** qui sera éditée dans VS Code (via SFTP) et
+compilée. Deux méthodes au choix pour la copie initiale.
 
 ### Option A — `scp` (copie directe)
 
@@ -78,22 +88,26 @@ git clone <URL_DU_DEPOT> ~/PirfC
 
 Pour les mises à jour suivantes, un simple `git pull` sur le Pi suffit.
 
+> Le projet vit maintenant sur le Pi. Pour garder le dépôt local du PC à
+> jour : commits et `git push` depuis le Pi (dans le terminal SSH), puis
+> `git pull` sur le PC.
+
 ---
 
-## 3. Configurer l'extension Remote - SSH dans VS Code
+## 3. Travailler depuis VS Code : SSH + SFTP
 
-### 3.1 Installer l'extension
+- **Terminal SSH** (terminal intégré de VS Code) : compiler, exécuter,
+  déboguer — tout se passe sur le Pi.
+- **Extension SFTP** : éditer les fichiers directement sur le Pi.
+  *SSH FS* (recommandé) ou *Remote File*.
 
-Dans VS Code (`Ctrl+Shift+X`) : installer **Remote - SSH**
-(`ms-vscode-remote.remote-ssh`, éditeur Microsoft).
-
-### 3.2 Configurer la connexion
+### 3.1 Configurer la connexion SSH
 
 Fichier `%USERPROFILE%\.ssh\config` sur le PC (à créer s'il n'existe pas) :
 
 ```
 Host pirfpi
-    HostName <IP_DU_PI>     # ex. 192.168.1.42 ou dietpi.local
+    HostName <IP_DU_PI>     # ex. 192.168.1.24 ou dietpi.local
     User dietpi             # utilisateur par défaut sous DietPi ('pi' sinon)
     Port 22
     IdentityFile ~/.ssh/id_ed25519    # optionnel (clé), sinon mot de passe
@@ -104,30 +118,75 @@ Host pirfpi
 > `id_ed25519.pub` dans `~/.ssh/authorized_keys` sur le Pi) pour
 > éviter de taper le mot de passe à chaque connexion.
 
-### 3.3 Se connecter et ouvrir le projet
+### 3.2 Installer l'extension SFTP
 
-1. `Ctrl+Shift+P` → **Remote-SSH: Connect to Host…** → `pirfpi`
-   (une fenêtre VS Code « distance » s'ouvre).
-2. **File → Open Folder…** → `~/PirfC`.
-3. VS Code propose d'installer les extensions sur le Pi : accepter pour
-   au moins **C/C++** (`ms-vscode.cpptools`). Les fichiers `.vscode/`
-   du projet (tâches, débogage, IntelliSense) sont déjà configurés.
+Dans VS Code (`Ctrl+Shift+X`), au choix :
+
+- **SSH FS** (`kelvin.vscode-sshfs`) — recommandé : monte le dossier
+  distant du Pi dans l'Explorateur VS Code ; on édite et sauvegarde les
+  fichiers **directement sur le Pi** (chaque `Ctrl+S` envoie le fichier
+  via SFTP, aucune synchronisation manuelle).
+- **Remote File** — alternative : ouvrir / enregistrer des fichiers
+  individuels via SFTP.
+
+### 3.3 Configurer SSH FS
+
+`Ctrl+Shift+P` → **SSH FS: Configure** (les profils sont stockés dans les
+réglages utilisateur), puis ajouter un profil :
+
+```jsonc
+{
+    "sshfs.configurations": [
+        {
+            "name": "pirfpi",
+            "host": "<IP_DU_PI>",       // ou "dietpi.local"
+            "port": 22,
+            "username": "dietpi",        // 'pi' sinon
+            "root": "/home/dietpi/PirfC", // dossier du projet sur le Pi
+            // Authentification, au choix :
+            "password": "<MOT_DE_PASSE>"
+            // ou clé privée :
+            // "privateKeyPath": "%USERPROFILE%\\.ssh\\id_ed25519"
+        }
+    ]
+}
+```
+
+Puis `Ctrl+Shift+P` → **SSH FS: Open as Workspace folder** → `pirfpi` :
+le dossier `~/PirfC` du Pi s'ouvre comme espace de travail, comme si
+c'était un dossier local. Voir la page de l'extension pour toutes les
+options (mot de passe enregistré, agent SSH, etc.).
+
+### 3.4 Ouvrir un terminal SSH
+
+Terminal intégré de VS Code (`Ctrl+ù` sur clavier français, ou
+*Terminal → New Terminal*), puis :
+
+```bash
+ssh pirfpi
+```
+
+Toutes les commandes de la section 4 s'exécutent dans ce terminal,
+sur le Pi.
 
 ---
 
 ## 4. Compiler, exécuter, déboguer
 
-### Depuis VS Code (connecté en Remote SSH)
+### Depuis VS Code (dossier du Pi ouvert via SSH FS)
 
 | Action | Raccourci / commande |
 |---|---|
-| Compiler | `Ctrl+Shift+B` (tâche `pirfc-build`) |
+| Compiler | `Ctrl+Shift+B` (tâche `pirfc-build`, lancée sur le Pi via SSH) |
 | Compiler + exécuter | Tâche `pirfc-run` (`Ctrl+Shift+P` → *Tasks: Run Task*) |
-| Déboguer | `F5` (config `PirfC (gdb)`, GDB s'exécute **sur le Pi**) |
+| Déboguer | `F5` — GDB tourne **sur le Pi**, piloté depuis VS Code via SSH |
 
-`Ctrl+Shift+B` se charge de tout : configuration CMake puis build.
+- Les tâches `.vscode/tasks.json` appellent `ssh pirfpi …` : elles
+  supposent le `Host pirfpi` de la section 3.1.
+- Le débogage (`launch.json`) utilise les chemins `/home/dietpi/PirfC` :
+  adaptez-les si l'utilisateur du Pi n'est pas `dietpi`.
 
-### Depuis un terminal (sur le Pi)
+### Depuis un terminal SSH (sur le Pi)
 
 ```bash
 cd ~/PirfC
@@ -144,6 +203,11 @@ Carte : Raspberry Pi Model B Rev 2
 PirfC prêt.
 ```
 
+> Débogage en mode texte, sans VS Code :
+> ```bash
+> gdb -tui build/pirfc
+> ```
+
 ---
 
 ## 5. Structure du projet
@@ -157,10 +221,10 @@ PirfC/
 │   ├── main.c              # Point d'entrée
 │   └── pirfc.c             # Fonctions utilitaires (détection carte, ...)
 ├── .vscode/
-│   ├── settings.json       # Réglages (CMake, format, LF/UTF-8)
-│   ├── c_cpp_properties.json  # IntelliSense GCC sur le Pi
-│   ├── tasks.json          # Tâches cmake configure / build / run
-│   └── launch.json         # Débogage GDB sur le Pi
+│   ├── settings.json       # Réglages (format, LF/UTF-8, SSH FS)
+│   ├── c_cpp_properties.json  # IntelliSense (fichiers du Pi, C11)
+│   ├── tasks.json          # Tâches cmake configure / build / run via SSH
+│   └── launch.json         # Débogage GDB sur le Pi (via SSH)
 └── README.md
 ```
 

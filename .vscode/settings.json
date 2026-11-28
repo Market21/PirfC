@@ -9,9 +9,7 @@
     // Formatage
     "editor.formatOnSave": true,
     "C_Cpp.clang_format_style": "Google",
-    // Répertoire de build CMake
-    "cmake.buildDirectory": "${workspaceFolder}/build",
-    "cmake.configureSettings": {
-        "CMAKE_BUILD_TYPE": "Debug"
-    }
+    // Le build CMake a lieu sur le Pi (tâches SSH de tasks.json),
+    // pas localement sur le PC : ne pas tenter de configurer à l'ouverture.
+    "cmake.configureOnOpen": false
 }

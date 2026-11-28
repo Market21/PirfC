@@ -1,15 +1,15 @@
 {
+    // Tâches exécutées SUR le Pi, via SSH (Host "pirfpi" du ~/.ssh/config).
+    // Le projet est supposé être dans ~/PirfC sur le Pi.
     "version": "2.0.0",
     "tasks": [
         {
             "label": "pirfc-configure",
             "type": "shell",
-            "command": "cmake",
+            "command": "ssh",
             "args": [
-                "-S", "${workspaceFolder}",
-                "-B", "${workspaceFolder}/build",
-                "-DCMAKE_BUILD_TYPE=Debug",
-                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+                "pirfpi",
+                "cmake -S ~/PirfC -B ~/PirfC/build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
             ],
             "group": "build",
             "problemMatcher": []
@@ -17,10 +17,10 @@
         {
             "label": "pirfc-build",
             "type": "shell",
-            "command": "cmake",
+            "command": "ssh",
             "args": [
-                "--build", "${workspaceFolder}/build",
-                "--parallel", "4"
+                "pirfpi",
+                "cmake --build ~/PirfC/build --parallel 2"
             ],
             "group": {
                 "kind": "build",
@@ -32,7 +32,11 @@
         {
             "label": "pirfc-run",
             "type": "shell",
-            "command": "${workspaceFolder}/build/pirfc",
+            "command": "ssh",
+            "args": [
+                "pirfpi",
+                "cd ~/PirfC && ./build/pirfc"
+            ],
             "group": "build",
             "dependsOn": "pirfc-build",
             "presentation": {

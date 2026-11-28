@@ -1,17 +1,18 @@
 {
-    // IntelliSense : compilation native sur le Pi (gcc via Remote SSH)
+    // IntelliSense pour l'édition des fichiers du Pi via SSH FS.
+    // Pas de compilation locale : le build a lieu sur le Pi (tâches SSH).
+    // Si VS Code signale l'absence de compilateur, un gcc local (MinGW)
+    // peut être indiqué dans "compilerPath" — cela n'affecte que
+    // l'IntelliSense, jamais le build.
     "configurations": [
         {
             "name": "RaspberryPi-GCC",
-            "compilerPath": "/usr/bin/gcc",
             "cStandard": "c11",
-            "intelliSenseMode": "gcc-x64",
+            "intelliSenseMode": "gcc-arm",
             "defines": [],
             "includePath": [
-                "${workspaceFolder}/include",
-                "${workspaceFolder}/build"
-            ],
-            "compileCommands": "${workspaceFolder}/build/compile_commands.json"
+                "${workspaceFolder}/include"
+            ]
         }
     ],
     "version": 4

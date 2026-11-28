@@ -1,20 +1,30 @@
 {
-    // Débogage avec gdb directement sur le Pi (Remote SSH)
+    // Débogage : GDB tourne sur le Pi, piloté depuis VS Code via SSH
+    // (pipeTransport). Nécessite le "Host pirfpi" du ~/.ssh/config.
+    // Adaptez "/home/dietpi" si l'utilisateur sur le Pi n'est pas "dietpi".
     "version": "0.2.0",
     "configurations": [
         {
             "name": "PirfC (gdb)",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/build/pirfc",
+            "program": "/home/dietpi/PirfC/build/pirfc",
             "args": [],
             "stopAtEntry": false,
-            "cwd": "${workspaceFolder}",
+            "cwd": "/home/dietpi/PirfC",
             "environment": [],
             "externalConsole": false,
             "MIMode": "gdb",
-            "miDebuggerPath": "/usr/bin/gdb",
             "preLaunchTask": "pirfc-build",
+            "sourceFileMap": {
+                "/home/dietpi/PirfC": "${workspaceFolder}"
+            },
+            "pipeTransport": {
+                "pipeCwd": "${workspaceFolder}",
+                "pipeProgram": "ssh",
+                "pipeArgs": ["pirfpi"],
+                "debuggerPath": "/usr/bin/gdb"
+            },
             "setupCommands": [
                 {
                     "description": "Activer la mise en forme pretty-printer",
