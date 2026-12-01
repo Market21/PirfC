@@ -76,6 +76,9 @@
   button:hover { filter: brightness(1.1); }
   button.actif { outline: 3px solid var(--accent-clair); }
   button.secondaire { background: #5b636b; }
+  /* Bascule : le bouton sélectionné passe en vert, l'autre en gris. */
+  button.toggle { background: #5b636b; }
+  button.toggle.choisi { background: var(--accent); }
   .journal {
     background: #22262b;
     color: #cde3d8;
@@ -90,6 +93,20 @@
   .detail { color: var(--gris); font-size: .85rem; margin: .25rem 0 0; }
   .champ { display: flex; gap: 1rem; flex-wrap: wrap; font-size: .9rem; }
   .champ b { font-weight: 600; }
+  /* Découpage de la dernière trame émise. */
+  .trame-detail { display: flex; gap: 1rem; flex-wrap: wrap; margin: .5rem 0 0; }
+  .trame-detail .bloc { display: flex; flex-direction: column; }
+  .trame-detail .bloc b {
+    font-size: .7rem;
+    font-weight: 600;
+    color: var(--gris);
+    text-transform: uppercase;
+    letter-spacing: .03em;
+  }
+  .trame-detail .bloc span {
+    font-family: ui-monospace, monospace;
+    font-size: .95rem;
+  }
   @media (max-width: 34rem) { .grille { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -126,8 +143,8 @@
   <h2>Commandes</h2>
   <div class="ligne">
     <label>Mode</label>
-    <button id="btn-auto">AUTO</button>
-    <button id="btn-man" class="secondaire">MANUEL</button>
+    <button id="btn-auto" class="toggle">AUTO</button>
+    <button id="btn-man" class="toggle">MANUEL</button>
   </div>
   <div class="ligne">
     <label for="puissance">Puissance</label>
@@ -152,8 +169,8 @@
   </div>
   <div class="ligne">
     <label>Commande</label>
-    <button id="btn-on">Envoyer la trame (ON)</button>
-    <button id="btn-off" class="secondaire">OFF</button>
+    <button id="btn-on" class="toggle">Envoyer la trame (ON)</button>
+    <button id="btn-off" class="toggle">OFF</button>
   </div>
   <div class="ligne">
     <label for="trame">Trame brute</label>
@@ -175,7 +192,13 @@
     <span>Ventilation : <b id="st-vent">--</b></span>
     <span>Fonctionnement : <b id="st-on">--</b></span>
   </div>
-  <p class="detail">Dernière trame émise : <span id="st-trame">--</span></p>
+  <p class="detail">Dernière trame émise :</p>
+  <div class="trame-detail">
+    <div class="bloc"><b>Identifiant</b><span id="st-trame-id">--</span></div>
+    <div class="bloc"><b>Commande</b><span id="st-trame-cmd">--</span></div>
+    <div class="bloc"><b>Marqueur</b><span id="st-trame-marqueur">--</span></div>
+    <div class="bloc"><b>Checksum</b><span id="st-trame-cs">--</span></div>
+  </div>
 </section>
 
 <section class="carte">
@@ -223,10 +246,33 @@ function setConnexion(connecte, hote) {
 function publier(topic, payload) {
   if (!client || !client.connected) {
     journaliser("Commande impossible : broker déconnecté.");
-    return;
+    return false;
   }
   client.publish(topic, payload, { qos: 1, retain: false });
   journaliser("Publié sur " + topic + " : " + payload);
+  return true;
+}
+
+/* Bascule : le bouton choisi passe en vert (.choisi), l'autre en gris. */
+function bascule(idChoisi, idAutre, choisi) {
+  $(idChoisi).classList.toggle("choisi", choisi);
+  $(idAutre).classList.toggle("choisi", !choisi);
+}
+
+/* Découpage de la trame (21 chiffres hexa) :
+   [0..9) identifiant, [9..12) commande, [12..15) marqueur, [15..21) checksum. */
+function afficherTrame(trame) {
+  if (/^[0-9a-fA-F]{21}$/.test(trame)) {
+    $("st-trame-id").textContent = trame.slice(0, 9).toUpperCase();
+    $("st-trame-cmd").textContent = trame.slice(9, 12).toUpperCase();
+    $("st-trame-marqueur").textContent = trame.slice(12, 15).toUpperCase();
+    $("st-trame-cs").textContent = trame.slice(15, 21).toUpperCase();
+  } else {
+    $("st-trame-id").textContent = "--";
+    $("st-trame-cmd").textContent = "--";
+    $("st-trame-marqueur").textContent = "--";
+    $("st-trame-cs").textContent = "--";
+  }
 }
 
 function afficherEtat(json) {
@@ -235,7 +281,10 @@ function afficherEtat(json) {
   $("st-vent").textContent =
     json.fan === 6 || json.fan === "auto" ? "auto" : String(json.fan);
   $("st-on").textContent = json.on ? "ON" : "OFF";
-  $("st-trame").textContent = json.frame || "--";
+  /* Reflet de l'état réel sur les boutons AUTO/MANUEL et ON/OFF. */
+  bascule("btn-auto", "btn-man", json.mode === "auto");
+  bascule("btn-on", "btn-off", json.on === true);
+  afficherTrame(typeof json.frame === "string" ? json.frame : "");
 }
 
 function connecter() {
@@ -287,14 +336,22 @@ function connecter() {
 $("hote").value = window.location.hostname || "dietpi.local";
 $("btn-connexion").addEventListener("click", connecter);
 
-$("btn-auto").addEventListener("click", () => publier(TOPICS.cmdMode, "auto"));
-$("btn-man").addEventListener("click", () => publier(TOPICS.cmdMode, "man"));
+$("btn-auto").addEventListener("click", () => {
+  if (publier(TOPICS.cmdMode, "auto")) bascule("btn-auto", "btn-man", true);
+});
+$("btn-man").addEventListener("click", () => {
+  if (publier(TOPICS.cmdMode, "man")) bascule("btn-auto", "btn-man", false);
+});
 $("puissance").addEventListener("change", (e) =>
   publier(TOPICS.cmdPower, e.target.value));
 $("ventilation").addEventListener("change", (e) =>
   publier(TOPICS.cmdFan, e.target.value));
-$("btn-on").addEventListener("click", () => publier(TOPICS.cmdOnoff, "on"));
-$("btn-off").addEventListener("click", () => publier(TOPICS.cmdOnoff, "off"));
+$("btn-on").addEventListener("click", () => {
+  if (publier(TOPICS.cmdOnoff, "on")) bascule("btn-on", "btn-off", true);
+});
+$("btn-off").addEventListener("click", () => {
+  if (publier(TOPICS.cmdOnoff, "off")) bascule("btn-on", "btn-off", false);
+});
 $("btn-trame").addEventListener("click", () => {
   const trame = $("trame").value.trim();
   if (!/^(0[xX])?[0-9a-fA-F]{21}$/.test(trame)) {
