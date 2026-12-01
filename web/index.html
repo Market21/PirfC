@@ -379,16 +379,15 @@ function creerGraphe() {
         },
         /* Trois échelles distinctes : température à gauche,
            humidité et puissance/ventilation empilées à droite. */
-        y: { title: { display: true, text: "Température (°C)" },
+        y: { min: 0, max: 40,
+             title: { display: true, text: "Température (°C)" },
              ticks: { color: "#c0392b" } },
-        y1: { position: "right",
+        y1: { position: "right", min: 0, max: 100,
               title: { display: true, text: "Humidité (%)" },
               ticks: { color: "#2471a3" },
               grid: { drawOnChartArea: false } },
-        y2: { position: "right", min: 0, max: 6,
-              ticks: { stepSize: 1, color: "#0b6e4f" },
-              grid: { drawOnChartArea: false },
-              title: { display: true, text: "Puissance / ventilation" } }
+        /* Puissance / ventilation : échelle masquée (courbes 0-6). */
+        y2: { display: false, min: 0, max: 6 }
       },
       plugins: { legend: { labels: { boxWidth: 12 } } }
     }
