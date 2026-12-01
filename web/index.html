@@ -206,10 +206,8 @@
   <div style="height:16rem; position:relative;">
     <canvas id="graphique"></canvas>
   </div>
-  <p class="detail">Température et humidité relevées chaque minute ;
-  puissance et ventilation au moment de chaque commande (0 = OFF,
-  6 = ventilation auto). Les courbes vivent en direct pendant
-  l'affichage de la page.</p>
+  <p class="detail">Température et humidité relevées chaque minute.
+  Les courbes vivent en direct pendant l'affichage de la page.</p>
 </section>
 
 <section class="carte">
@@ -302,9 +300,9 @@ function afficherEtat(json) {
 /* ---- Graphique 24 h (historique CSV + points en direct) ---- */
 
 let graphe = null;
-let histData = { temp: [], hum: [], puiss: [], vent: [] };
+let histData = { temp: [], hum: [] };
 let histMax = 0; /* horodatage le plus récent du fichier */
-const direct = { temp: [], hum: [], puiss: [], vent: [] };
+const direct = { temp: [], hum: [] };
 
 function pointsGraphe(cle) {
   return histData[cle].concat(direct[cle].filter((p) => p.x > histMax));
@@ -312,7 +310,7 @@ function pointsGraphe(cle) {
 
 function rafraichirGraphe() {
   if (!graphe) return;
-  ["temp", "hum", "puiss", "vent"].forEach((cle, i) => {
+  ["temp", "hum"].forEach((cle, i) => {
     graphe.data.datasets[i].data = pointsGraphe(cle);
   });
   graphe.update("none");
@@ -325,9 +323,10 @@ function ajouterDirect(cle, valeur) {
   rafraichirGraphe();
 }
 
-/* Parse le CSV : epoch;temp;hum;puissance;ventilation. */
+/* Parse le CSV : epoch;temp;hum;puissance;ventilation (les deux
+   dernières colonnes ne sont pas affichées). */
 function lireHistorique(texte) {
-  const hist = { temp: [], hum: [], puiss: [], vent: [] };
+  const hist = { temp: [], hum: [] };
   let max = 0;
   for (const ligne of texte.split("\n")) {
     const c = ligne.trim().split(";");
@@ -336,8 +335,6 @@ function lireHistorique(texte) {
     if (t > max) max = t;
     hist.temp.push({ x: t, y: c[1] === "" ? null : Number(c[1]) });
     hist.hum.push({ x: t, y: c[2] === "" ? null : Number(c[2]) });
-    hist.puiss.push({ x: t, y: Number(c[3]) });
-    hist.vent.push({ x: t, y: Number(c[4]) });
   }
   histMax = max;
   return hist;
@@ -355,13 +352,7 @@ function creerGraphe() {
           yAxisID: "y", tension: 0.3, ...style },
         { label: "Humidité (%)", data: pointsGraphe("hum"),
           borderColor: "#2471a3", backgroundColor: "transparent",
-          yAxisID: "y1", tension: 0.3, ...style },
-        { label: "Puissance", data: pointsGraphe("puiss"),
-          borderColor: "#0b6e4f", backgroundColor: "transparent",
-          yAxisID: "y2", stepped: true, ...style },
-        { label: "Ventilation", data: pointsGraphe("vent"),
-          borderColor: "#8e44ad", backgroundColor: "transparent",
-          yAxisID: "y2", stepped: true, ...style }
+          yAxisID: "y1", tension: 0.3, ...style }
       ]
     },
     options: {
@@ -377,17 +368,15 @@ function creerGraphe() {
               "fr-FR", { hour: "2-digit", minute: "2-digit" })
           }
         },
-        /* Trois échelles distinctes : température à gauche,
-           humidité et puissance/ventilation empilées à droite. */
+        /* Échelles distinctes : température à gauche, humidité à
+           droite, bornes fixes. */
         y: { min: 0, max: 40,
              title: { display: true, text: "Température (°C)" },
              ticks: { color: "#c0392b" } },
         y1: { position: "right", min: 0, max: 100,
               title: { display: true, text: "Humidité (%)" },
               ticks: { color: "#2471a3" },
-              grid: { drawOnChartArea: false } },
-        /* Puissance / ventilation : échelle masquée (courbes 0-6). */
-        y2: { display: false, min: 0, max: 6 }
+              grid: { drawOnChartArea: false } }
       },
       plugins: { legend: { labels: { boxWidth: 12 } } }
     }
@@ -450,10 +439,7 @@ function connecter() {
       ajouterDirect("hum", Number(msg));
     } else if (topic === TOPICS.teleEtat) {
       try {
-        const etat = JSON.parse(msg);
-        afficherEtat(etat);
-        ajouterDirect("puiss", etat.on ? etat.power : 0);
-        ajouterDirect("vent", etat.on ? etat.fan : 0);
+        afficherEtat(JSON.parse(msg));
       } catch (e) { /* ignoré */ }
     }
   });
