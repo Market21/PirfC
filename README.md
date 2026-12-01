@@ -436,14 +436,17 @@ Arrêter le mode 6 par `Ctrl+C`.
 
 ### 8.4 Page web
 
-La page propose : état de connexion au broker, mesures température /
-humidité (mises à jour toutes les 5 s), boutons de mode **AUTO** /
-**MANUEL**, sélecteurs **puissance** et **ventilation** (avec auto),
-boutons **Envoyer la trame (ON)** / **OFF**, émission d'une trame
-brute, état du poêle (mode, réglages, dernière trame émise) et un
-journal des échanges. La page se connecte automatiquement au broker
-de la machine qui la sert (`ws://<ip-du-pi>:9001`), modifiable dans
-le champ « Broker ».
+La page (thème sombre épuré, adaptée à une mise en produit avec le
+poêle) propose : état de connexion au broker (pastille « En ligne »),
+mesures en grand format (température / humidité, état Allumé/Éteint),
+boutons de mode **AUTO** / **MANUEL**, segments de **puissance** et de
+**ventilation** (avec auto), boutons **Allumer** / **Éteindre**, le
+graphique 24 h, et une section repliable « Détails techniques » :
+état du poêle, dernière trame découpée (identifiant, commande,
+marqueur, checksum), émission d'une trame brute et journal des
+échanges. La page se connecte automatiquement au broker de la
+machine qui la sert (`ws://<ip-du-pi>:9001`), modifiable dans
+« Connexion au broker ».
 
 Chaque trame émise sur commande web est aussi journalisée dans
 `trames.log` (comme en mode 5).

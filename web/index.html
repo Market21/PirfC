@@ -3,217 +3,335 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PirfC — Pilotage du poêle MCZ</title>
+<title>MCZ — Pilotage du poêle</title>
 <style>
   :root {
-    --fond: #f4f5f7;
-    --carte: #ffffff;
-    --bord: #d8dbe0;
-    --texte: #22262b;
-    --accent: #0b6e4f;
-    --accent-clair: #e2f2ec;
-    --alerte: #a33;
-    --gris: #6a7178;
+    --fond: #0e1014;
+    --carte: #161922;
+    --carte2: #1b1f2a;
+    --bord: #252a37;
+    --texte: #e8eaf0;
+    --gris: #8b93a7;
+    --accent: #ff8a4a;
+    --accent-clair: rgba(255, 138, 74, .14);
+    --vert: #35c287;
+    --rouge: #e05a5a;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    padding: 1rem;
+    padding: 0 1rem 2rem;
     font-family: system-ui, "Segoe UI", sans-serif;
     color: var(--texte);
-    background: var(--fond);
-    max-width: 46rem;
-    margin-left: auto;
-    margin-right: auto;
+    background:
+      radial-gradient(60rem 20rem at 50% -8rem, #1c1410 0%, transparent 70%),
+      var(--fond);
+    min-height: 100vh;
   }
-  h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
-  .sous-titre { color: var(--gris); font-size: .85rem; margin: 0 0 1rem; }
+  main, header, footer { max-width: 44rem; margin: 0 auto; }
+
+  /* ---- Barre supérieure ---- */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.1rem 0;
+  }
+  .marque { display: flex; align-items: baseline; gap: .5rem; }
+  .marque b {
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: .22em;
+  }
+  .marque span { color: var(--gris); font-size: .8rem; letter-spacing: .04em; }
+  .pastille {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    font-size: .8rem;
+    font-weight: 600;
+    color: var(--gris);
+  }
+  .pastille::before {
+    content: "";
+    width: .5rem;
+    height: .5rem;
+    border-radius: 50%;
+    background: var(--rouge);
+    transition: background .3s;
+  }
+  .pastille.co { color: var(--vert); }
+  .pastille.co::before { background: var(--vert); }
+
+  /* ---- Cartes ---- */
   .carte {
     background: var(--carte);
     border: 1px solid var(--bord);
-    border-radius: .6rem;
-    padding: 1rem;
+    border-radius: 1rem;
+    padding: 1.25rem;
     margin-bottom: 1rem;
   }
-  h2 { font-size: 1rem; margin: 0 0 .75rem; }
-  .etat {
+  h2 {
+    font-size: .75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .14em;
+    color: var(--gris);
+    margin: 0 0 1rem;
+  }
+  summary { cursor: pointer; }
+  summary h2 { display: inline; }
+  .detail { color: var(--gris); font-size: .82rem; margin: .75rem 0 0; }
+
+  /* ---- Héro : mesures ---- */
+  .hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.75rem 1.5rem;
+    background: linear-gradient(135deg, #1d1812 0%, var(--carte) 60%);
+    border: 1px solid var(--bord);
+    border-radius: 1.25rem;
+    margin-bottom: 1rem;
+  }
+  .hero-mesures { display: flex; align-items: flex-end; gap: 2rem; }
+  .mesure small { color: var(--gris); font-size: 1rem; margin-left: .15rem; }
+  .mesure .val { font-weight: 200; line-height: 1; }
+  .mesure .legende {
+    display: block;
+    color: var(--gris);
+    font-size: .75rem;
+    text-transform: uppercase;
+    letter-spacing: .12em;
+    margin-top: .4rem;
+  }
+  #temp { font-size: 4.5rem; color: var(--accent); }
+  #hum { font-size: 2.6rem; }
+  .hero-etat { text-align: right; }
+  #st-on {
     display: inline-block;
-    padding: .15rem .6rem;
-    border-radius: 1rem;
-    font-size: .8rem;
-    font-weight: 600;
+    padding: .3rem .9rem;
+    border-radius: 2rem;
+    font-size: .85rem;
+    font-weight: 700;
+    letter-spacing: .06em;
+    background: #262b36;
+    color: var(--gris);
   }
-  .etat.co { background: var(--accent-clair); color: var(--accent); }
-  .etat.deco { background: #f7e2e2; color: var(--alerte); }
-  .grille { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-  .mesure {
-    text-align: center;
-    padding: .75rem;
-    border: 1px solid var(--bord);
-    border-radius: .5rem;
-  }
-  .mesure .val { font-size: 2rem; font-weight: 700; }
-  .mesure .unite { color: var(--gris); font-size: .8rem; }
-  .ligne { display: flex; align-items: center; gap: .5rem; margin-bottom: .75rem; flex-wrap: wrap; }
-  label { min-width: 6.5rem; }
-  select, input[type="text"] {
-    padding: .4rem .5rem;
-    border: 1px solid var(--bord);
-    border-radius: .35rem;
-    font-size: .95rem;
-    background: #fff;
-  }
+  #st-on.allume { background: var(--accent-clair); color: var(--accent); }
+
+  /* ---- Boutons ---- */
   button {
-    padding: .5rem 1rem;
-    border: none;
-    border-radius: .35rem;
-    background: var(--accent);
-    color: #fff;
-    font-size: .95rem;
+    border: 1px solid var(--bord);
+    border-radius: .6rem;
+    background: var(--carte2);
+    color: var(--texte);
+    font-size: .9rem;
     font-weight: 600;
+    padding: .55rem 1rem;
     cursor: pointer;
+    transition: background .15s, border-color .15s, color .15s;
   }
-  button:hover { filter: brightness(1.1); }
-  button.actif { outline: 3px solid var(--accent-clair); }
-  button.secondaire { background: #5b636b; }
-  /* Bascule : le bouton sélectionné passe en vert, l'autre en gris. */
-  button.toggle { background: #5b636b; }
-  button.toggle.choisi { background: var(--accent); }
-  .journal {
-    background: #22262b;
-    color: #cde3d8;
-    font-family: ui-monospace, monospace;
+  button:hover { border-color: #3a4152; }
+  button.toggle.choisi {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #1a1006;
+  }
+  button.petit { padding: .35rem .8rem; font-size: .8rem; }
+
+  /* ---- Groupes de segments (puissance, ventilation) ---- */
+  .ligne { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
+  .ligne > label {
+    min-width: 5.5rem;
+    color: var(--gris);
     font-size: .8rem;
-    padding: .6rem;
-    border-radius: .35rem;
-    max-height: 9rem;
-    overflow-y: auto;
-    white-space: pre-wrap;
+    text-transform: uppercase;
+    letter-spacing: .1em;
   }
-  .detail { color: var(--gris); font-size: .85rem; margin: .25rem 0 0; }
-  .champ { display: flex; gap: 1rem; flex-wrap: wrap; font-size: .9rem; }
-  .champ b { font-weight: 600; }
-  /* Découpage de la dernière trame émise. */
-  .trame-detail { display: flex; gap: 1rem; flex-wrap: wrap; margin: .5rem 0 0; }
+  .seg { display: inline-flex; border: 1px solid var(--bord); border-radius: .6rem; overflow: hidden; }
+  .seg button {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    padding: .5rem .8rem;
+    min-width: 2.4rem;
+    color: var(--gris);
+  }
+  .seg button + button { border-left: 1px solid var(--bord); }
+  .seg button.actif { background: var(--accent-clair); color: var(--accent); }
+
+  /* ---- Réglages (broker) ---- */
+  .reglages { border-style: dashed; }
+  .reglages[open] { padding-bottom: 1.25rem; }
+  input[type="text"] {
+    background: var(--carte2);
+    border: 1px solid var(--bord);
+    border-radius: .6rem;
+    color: var(--texte);
+    font-size: .9rem;
+    padding: .5rem .7rem;
+  }
+
+  /* ---- État technique et trame ---- */
+  .champ { display: flex; gap: 1.25rem; flex-wrap: wrap; font-size: .9rem; color: var(--gris); }
+  .champ b { color: var(--texte); font-weight: 600; margin-left: .3rem; }
+  .trame-detail { display: flex; gap: 1.25rem; flex-wrap: wrap; margin-top: .75rem; }
   .trame-detail .bloc { display: flex; flex-direction: column; }
   .trame-detail .bloc b {
-    font-size: .7rem;
+    font-size: .65rem;
     font-weight: 600;
     color: var(--gris);
     text-transform: uppercase;
-    letter-spacing: .03em;
+    letter-spacing: .1em;
+    margin-bottom: .15rem;
   }
   .trame-detail .bloc span {
     font-family: ui-monospace, monospace;
-    font-size: .95rem;
+    font-size: .9rem;
+    color: var(--accent);
   }
-  @media (max-width: 34rem) { .grille { grid-template-columns: 1fr; } }
+  .journal {
+    background: #0a0c10;
+    border: 1px solid var(--bord);
+    color: #9fb0a8;
+    font-family: ui-monospace, monospace;
+    font-size: .78rem;
+    padding: .7rem;
+    border-radius: .6rem;
+    max-height: 10rem;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    margin-top: .75rem;
+  }
+
+  footer { color: #525a6b; font-size: .72rem; text-align: center; padding-top: 1rem; }
+
+  @media (max-width: 34rem) {
+    #temp { font-size: 3.5rem; }
+    .hero-mesures { gap: 1.25rem; }
+  }
 </style>
 </head>
 <body>
-<h1>PirfC — Pilotage du poêle MCZ</h1>
-<p class="sous-titre">Commandes et mesures via MQTT (broker mosquitto du Raspberry Pi)</p>
 
-<section class="carte">
-  <h2>Connexion</h2>
-  <div class="ligne">
-    <label for="hote">Broker</label>
-    <input type="text" id="hote" size="16" spellcheck="false">
-    <button id="btn-connexion">Connecter</button>
-    <span class="etat deco" id="etat-connexion">Déconnecté</span>
-  </div>
-</section>
+<header>
+  <div class="marque"><b>MCZ</b><span>Pilotage du poêle</span></div>
+  <span class="pastille" id="etat-connexion">Déconnecté</span>
+</header>
 
-<section class="carte">
-  <h2>Mesures (mises à jour toutes les 5 s)</h2>
-  <div class="grille">
+<main>
+
+<section class="hero">
+  <div class="hero-mesures">
     <div class="mesure">
-      <div class="val" id="temp">--</div>
-      <div class="unite">°C — température</div>
+      <span class="val" id="temp">--</span><small>°C</small>
+      <span class="legende">Température</span>
     </div>
     <div class="mesure">
-      <div class="val" id="hum">--</div>
-      <div class="unite">% — humidité</div>
+      <span class="val" id="hum">--</span><small>%</small>
+      <span class="legende">Humidité</span>
     </div>
   </div>
-  <p class="detail" id="maj">Dernière mesure : jamais</p>
+  <div class="hero-etat">
+    <span id="st-on">--</span>
+    <p class="detail" id="maj">Dernière mesure : jamais</p>
+  </div>
 </section>
 
 <section class="carte">
   <h2>Commandes</h2>
+
   <div class="ligne">
     <label>Mode</label>
-    <button id="btn-auto" class="toggle">AUTO</button>
-    <button id="btn-man" class="toggle">MANUEL</button>
+    <button id="btn-auto" class="toggle">Auto</button>
+    <button id="btn-man" class="toggle">Manuel</button>
   </div>
+
   <div class="ligne">
-    <label for="puissance">Puissance</label>
-    <select id="puissance">
-      <option value="1">1</option>
-      <option value="2">2</option>
-      <option value="3" selected>3</option>
-      <option value="4">4</option>
-      <option value="5">5</option>
-    </select>
+    <label>Puissance</label>
+    <div class="seg" id="seg-puissance">
+      <button data-valeur="1">1</button>
+      <button data-valeur="2">2</button>
+      <button data-valeur="3">3</button>
+      <button data-valeur="4">4</button>
+      <button data-valeur="5">5</button>
+    </div>
   </div>
+
   <div class="ligne">
-    <label for="ventilation">Ventilation</label>
-    <select id="ventilation">
-      <option value="1">1</option>
-      <option value="2">2</option>
-      <option value="3">3</option>
-      <option value="4">4</option>
-      <option value="5">5</option>
-      <option value="auto">Auto</option>
-    </select>
+    <label>Ventilation</label>
+    <div class="seg" id="seg-ventilation">
+      <button data-valeur="1">1</button>
+      <button data-valeur="2">2</button>
+      <button data-valeur="3">3</button>
+      <button data-valeur="4">4</button>
+      <button data-valeur="5">5</button>
+      <button data-valeur="auto">Auto</button>
+    </div>
   </div>
+
   <div class="ligne">
-    <label>Commande</label>
-    <button id="btn-on" class="toggle">Envoyer la trame (ON)</button>
-    <button id="btn-off" class="toggle">OFF</button>
+    <label>Poêle</label>
+    <button id="btn-on" class="toggle">Allumer</button>
+    <button id="btn-off" class="toggle">Éteindre</button>
   </div>
-  <div class="ligne">
-    <label for="trame">Trame brute</label>
-    <input type="text" id="trame" size="24" spellcheck="false"
-           placeholder="21 chiffres hexa">
-    <button id="btn-trame" class="secondaire">Émettre</button>
-  </div>
-  <p class="detail">Puissance et ventilation sont envoyées au programme
-  à chaque changement ; « Envoyer la trame » émet la commande ON avec
-  ces réglages. Le mode AUTO confie la régulation au poêle, MANUEL
-  revient à la commande par puissance (ON, réglages ci-dessus).</p>
+
+  <p class="detail">Puissance et ventilation sont appliquées à la
+  prochaine commande « Allumer ». Le mode Auto confie la régulation au
+  poêle, le mode Manuel revient aux réglages ci-dessus.</p>
 </section>
 
 <section class="carte">
-  <h2>État du poêle</h2>
-  <div class="champ">
-    <span>Mode : <b id="st-mode">--</b></span>
-    <span>Puissance : <b id="st-puissance">--</b></span>
-    <span>Ventilation : <b id="st-vent">--</b></span>
-    <span>Fonctionnement : <b id="st-on">--</b></span>
+  <h2>Historique 24 heures</h2>
+  <div style="height:15rem; position:relative;">
+    <canvas id="graphique"></canvas>
   </div>
-  <p class="detail">Dernière trame émise :</p>
+  <p class="detail">Relevés chaque minute, mise à jour en direct.</p>
+</section>
+
+<details class="carte">
+  <summary><h2>Détails techniques</h2></summary>
+
+  <div class="champ" style="margin-top:.75rem">
+    <span>Mode<b id="st-mode">--</b></span>
+    <span>Puissance<b id="st-puissance">--</b></span>
+    <span>Ventilation<b id="st-vent">--</b></span>
+    <span>Dernière trame :</span>
+  </div>
   <div class="trame-detail">
     <div class="bloc"><b>Identifiant</b><span id="st-trame-id">--</span></div>
     <div class="bloc"><b>Commande</b><span id="st-trame-cmd">--</span></div>
     <div class="bloc"><b>Marqueur</b><span id="st-trame-marqueur">--</span></div>
     <div class="bloc"><b>Checksum</b><span id="st-trame-cs">--</span></div>
   </div>
-</section>
 
-<section class="carte">
-  <h2>Historique 24 heures</h2>
-  <div style="height:16rem; position:relative;">
-    <canvas id="graphique"></canvas>
+  <div class="ligne" style="margin-top:1.25rem">
+    <label>Trame brute</label>
+    <input type="text" id="trame" size="24" spellcheck="false"
+           placeholder="21 chiffres hexa">
+    <button id="btn-trame" class="petit">Émettre</button>
   </div>
-  <p class="detail">Température et humidité relevées chaque minute.
-  Les courbes vivent en direct pendant l'affichage de la page.</p>
-</section>
 
-<section class="carte">
-  <h2>Journal</h2>
+  <p class="detail" style="margin-bottom:0">Journal des échanges</p>
   <div class="journal" id="journal"></div>
-</section>
+</details>
+
+<details class="carte reglages">
+  <summary><h2>Connexion au broker</h2></summary>
+  <div class="ligne" style="margin-top:.75rem; margin-bottom:0">
+    <label>Broker</label>
+    <input type="text" id="hote" size="16" spellcheck="false">
+    <button id="btn-connexion" class="petit">Connecter</button>
+  </div>
+</details>
+
+</main>
+
+<footer>PirfC — option de pilotage web pour poêle MCZ (434,5 MHz)</footer>
 
 <script src="mqtt.min.js"></script>
 <script src="chart.umd.min.js"></script>
@@ -245,11 +363,11 @@ function journaliser(texte) {
 function setConnexion(connecte, hote) {
   const el = $("etat-connexion");
   if (connecte) {
-    el.textContent = "Connecté (" + hote + ")";
-    el.className = "etat co";
+    el.textContent = "En ligne — " + hote;
+    el.className = "pastille co";
   } else {
-    el.textContent = "Déconnecté";
-    el.className = "etat deco";
+    el.textContent = "Hors ligne";
+    el.className = "pastille";
   }
 }
 
@@ -263,7 +381,7 @@ function publier(topic, payload) {
   return true;
 }
 
-/* Bascule : le bouton choisi passe en vert (.choisi), l'autre en gris. */
+/* Bascule : le bouton choisi passe en accent, l'autre en neutre. */
 function bascule(idChoisi, idAutre, choisi) {
   $(idChoisi).classList.toggle("choisi", choisi);
   $(idAutre).classList.toggle("choisi", !choisi);
@@ -285,15 +403,25 @@ function afficherTrame(trame) {
   }
 }
 
+/* Marque le segment actif d'un groupe (puissance, ventilation). */
+function marquerSegment(idGroupe, valeur) {
+  document.querySelectorAll("#" + idGroupe + " button").forEach((b) => {
+    b.classList.toggle("actif", b.dataset.valeur === String(valeur));
+  });
+}
+
 function afficherEtat(json) {
+  const vent = (json.fan === 6 || json.fan === "auto") ? "auto" : json.fan;
+
   $("st-mode").textContent = json.mode === "auto" ? "AUTO" : "MANUEL";
   $("st-puissance").textContent = "P" + json.power;
-  $("st-vent").textContent =
-    json.fan === 6 || json.fan === "auto" ? "auto" : String(json.fan);
-  $("st-on").textContent = json.on ? "ON" : "OFF";
-  /* Reflet de l'état réel sur les boutons AUTO/MANUEL et ON/OFF. */
+  $("st-vent").textContent = vent === "auto" ? "auto" : String(vent);
+  $("st-on").textContent = json.on ? "Allumé" : "Éteint";
+  $("st-on").className = json.on ? "allume" : "";
   bascule("btn-auto", "btn-man", json.mode === "auto");
   bascule("btn-on", "btn-off", json.on === true);
+  marquerSegment("seg-puissance", json.power);
+  marquerSegment("seg-ventilation", vent);
   afficherTrame(typeof json.frame === "string" ? json.frame : "");
 }
 
@@ -341,6 +469,11 @@ function lireHistorique(texte) {
 }
 
 function creerGraphe() {
+  Chart.defaults.color = "#8b93a7";
+  Chart.defaults.borderColor = "#252a37";
+  Chart.defaults.font.family =
+    'system-ui, "Segoe UI", sans-serif';
+
   const ctx = document.getElementById("graphique").getContext("2d");
   const style = { borderWidth: 2, pointRadius: 0 };
   graphe = new Chart(ctx, {
@@ -348,10 +481,10 @@ function creerGraphe() {
     data: {
       datasets: [
         { label: "Température (°C)", data: pointsGraphe("temp"),
-          borderColor: "#c0392b", backgroundColor: "transparent",
+          borderColor: "#ff8a4a", backgroundColor: "transparent",
           yAxisID: "y", tension: 0.3, ...style },
         { label: "Humidité (%)", data: pointsGraphe("hum"),
-          borderColor: "#2471a3", backgroundColor: "transparent",
+          borderColor: "#5b8fd6", backgroundColor: "transparent",
           yAxisID: "y1", tension: 0.3, ...style }
       ]
     },
@@ -372,10 +505,10 @@ function creerGraphe() {
            droite, bornes fixes. */
         y: { min: 0, max: 40,
              title: { display: true, text: "Température (°C)" },
-             ticks: { color: "#c0392b" } },
+             ticks: { color: "#ff8a4a" } },
         y1: { position: "right", min: 0, max: 100,
               title: { display: true, text: "Humidité (%)" },
-              ticks: { color: "#2471a3" },
+              ticks: { color: "#5b8fd6" },
               grid: { drawOnChartArea: false } }
       },
       plugins: { legend: { labels: { boxWidth: 12 } } }
@@ -462,10 +595,20 @@ $("btn-auto").addEventListener("click", () => {
 $("btn-man").addEventListener("click", () => {
   if (publier(TOPICS.cmdMode, "man")) bascule("btn-auto", "btn-man", false);
 });
-$("puissance").addEventListener("change", (e) =>
-  publier(TOPICS.cmdPower, e.target.value));
-$("ventilation").addEventListener("change", (e) =>
-  publier(TOPICS.cmdFan, e.target.value));
+document.querySelectorAll("#seg-puissance button").forEach((b) => {
+  b.addEventListener("click", () => {
+    if (publier(TOPICS.cmdPower, b.dataset.valeur)) {
+      marquerSegment("seg-puissance", b.dataset.valeur);
+    }
+  });
+});
+document.querySelectorAll("#seg-ventilation button").forEach((b) => {
+  b.addEventListener("click", () => {
+    if (publier(TOPICS.cmdFan, b.dataset.valeur)) {
+      marquerSegment("seg-ventilation", b.dataset.valeur);
+    }
+  });
+});
 $("btn-on").addEventListener("click", () => {
   if (publier(TOPICS.cmdOnoff, "on")) bascule("btn-on", "btn-off", true);
 });
