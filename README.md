@@ -56,11 +56,13 @@ ping dietpi.local
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential cmake gdb git pigpio libpigpio-dev
+sudo apt install -y build-essential cmake gdb git pigpio libpigpio-dev libmosquitto-dev mosquitto mosquitto-clients
 ```
 
 `build-essential` fournit `gcc`, `make` et les headers libc. `pigpio`
 et `libpigpio-dev` sont nécessaires au lecteur DHT11 (voir section 6).
+`libmosquitto-dev` et `mosquitto` sont nécessaires au pilotage web
+(voir section 8).
 DietPi étant basé sur Debian, `apt` fonctionne comme sur Raspberry Pi OS.
 
 ---
@@ -224,12 +226,22 @@ Réception 1 : 93FA2D64B0E7C815A2F3B (identique à l'émission)
 PirfC/
 ├── CMakeLists.txt          # Build CMake (cible : exécutable "pirfc")
 ├── include/
-│   └── pirfc.h             # API publique du projet
+│   ├── mcz_frame.h        # Trames MCZ (puissance, ventilation, modes)
+│   ├── pirfc.h            # API publique du projet
+│   └── pirfc_mqtt.h       # Client MQTT (échanges avec la page web)
 ├── src/
 │   ├── main.c              # Point d'entrée
+│   ├── mcz_frame.c         # Construction des trames MCZ
+│   ├── mqtt.c              # Client MQTT (libmosquitto)
 │   ├── outils.c            # Journalisation CSV des trames reçues
 │   ├── pirfc.c             # Fonctions utilitaires (détection carte, DHT11)
 │   └── signal.c            # Émission / réception Manchester (via pigpiod)
+├── web/
+│   ├── index.html          # Page de pilotage (HTML + JS)
+│   ├── mqtt.min.js         # Client MQTT navigateur (mqtt.js, servi localement)
+│   └── serve.py            # Serveur web (python3, port 8080)
+├── install/
+│   └── mosquitto-pirfc.conf # Listener mosquitto MQTT + WebSocket
 ├── .vscode/
 │   ├── settings.json       # Réglages (format, LF/UTF-8, SSH FS)
 │   ├── c_cpp_properties.json  # IntelliSense (fichiers du Pi, C11)
@@ -366,7 +378,76 @@ La trame brute est reconstruite à partir des données utiles : le
 décodage Manchester étant validé à la réception, elle correspond
 exactement à ce qui a été capté sur l'air.
 
-## 8. Étapes suivantes
+## 8. Pilotage web (page web + MQTT)
+
+Le **mode 6 du menu** (`6 - Pilotage web (MQTT)`) permet de piloter le
+poêle depuis une page web et de suivre température / humidité en
+temps réel. Le programme se connecte au broker **mosquitto** du Pi
+(paquet `libmosquitto-dev` à installer), la page web dialogue aussi
+avec le broker — en **MQTT sur WebSocket** (port 9001). Le serveur
+web (`web/serve.py`) ne fait que distribuer la page : tous les
+échanges applicatifs passent par mosquitto.
+
+```
+Navigateur ──HTTP──> serve.py (port 8080)     page web
+Navigateur ──MQTT/WS──> mosquitto (port 9001)
+pirfc (mode 6) ──MQTT──> mosquitto (port 1883)
+```
+
+### 8.1 Installation sur le Pi (une seule fois)
+
+```bash
+sudo apt install -y libmosquitto-dev mosquitto-clients
+sudo cp install/mosquitto-pirfc.conf /etc/mosquitto/conf.d/pirfc.conf
+sudo systemctl restart mosquitto
+```
+
+La configuration ajoute deux listeners au broker : **1883** (MQTT,
+programme C et clients `mosquitto_pub/sub`) et **9001**
+(WebSocket, page web), sans authentification (réseau local de test).
+
+### 8.2 Lancement
+
+Sur le Pi (deux terminaux SSH ou deux `nohup`) :
+
+```bash
+cd ~/PirfC
+python3 web/serve.py &       # serveur web : port 8080
+./build/pirfc                # puis choix 6 dans le menu
+```
+
+La page est alors disponible depuis le PC :
+**http://\<ip-du-pi\>:8080** (ex. `http://192.168.1.24:8080`).
+Arrêter le mode 6 par `Ctrl+C`.
+
+### 8.3 Topics MQTT
+
+| Topic | Direction | Payload | Rôle |
+|---|---|---|---|
+| `pirfc/cmd/mode` | page → pirfc | `auto` / `man` | Mode AUTO (régulation par le poêle) ou MANUEL (ON, réglages courants) |
+| `pirfc/cmd/power` | page → pirfc | `1`..`5` | Puissance (prise en compte à l'envoi suivant) |
+| `pirfc/cmd/fan` | page → pirfc | `1`..`5` / `auto` | Ventilation |
+| `pirfc/cmd/onoff` | page → pirfc | `on` / `off` | Émet la trame puissance avec les réglages définis |
+| `pirfc/cmd/frame` | page → pirfc | 21 chiffres hexa | Émission d'une trame brute |
+| `pirfc/tele/temp` | pirfc → page | ex. `21` | Température DHT11, toutes les 5 s (retenu) |
+| `pirfc/tele/hum` | pirfc → page | ex. `45` | Humidité DHT11, toutes les 5 s (retenu) |
+| `pirfc/tele/etat` | pirfc → page | JSON | État : `{"mode":"man","power":3,"fan":2,"on":true,"frame":"..."}` (retenu) |
+
+### 8.4 Page web
+
+La page propose : état de connexion au broker, mesures température /
+humidité (mises à jour toutes les 5 s), boutons de mode **AUTO** /
+**MANUEL**, sélecteurs **puissance** et **ventilation** (avec auto),
+boutons **Envoyer la trame (ON)** / **OFF**, émission d'une trame
+brute, état du poêle (mode, réglages, dernière trame émise) et un
+journal des échanges. La page se connecte automatiquement au broker
+de la machine qui la sert (`ws://<ip-du-pi>:9001`), modifiable dans
+le champ « Broker ».
+
+Chaque trame émise sur commande web est aussi journalisée dans
+`trames.log` (comme en mode 5).
+
+## 9. Étapes suivantes
 
 - Ajouter l'**enregistrement des mesures** dans un fichier CSV ou l'envoi
   à un serveur distant pour une surveillance continue.

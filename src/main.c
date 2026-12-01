@@ -4,6 +4,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,7 @@
 
 #include "mcz_frame.h"
 #include "pirfc.h"
+#include "pirfc_mqtt.h"
 
 /* GPIO du test radio : émission sur GPIO 17, réception sur GPIO 27. */
 #define TX_GPIO 17 /* broche physique 11 */
@@ -36,6 +38,22 @@
 /* Longueur d'une trame utile : 7 messages de 12 bits = 21 chiffres. */
 #define FRAME_DIGITS 21
 #define FRAME_BUF_SIZE (FRAME_DIGITS + 1)
+
+/* Topics MQTT du pilotage web (préfixe défini dans pirfc_mqtt.h). */
+#define WEB_CMD_MODE  PIRFC_MQTT_PREFIX "cmd/mode"
+#define WEB_CMD_POWER PIRFC_MQTT_PREFIX "cmd/power"
+#define WEB_CMD_FAN   PIRFC_MQTT_PREFIX "cmd/fan"
+#define WEB_CMD_ONOFF PIRFC_MQTT_PREFIX "cmd/onoff"
+#define WEB_CMD_FRAME PIRFC_MQTT_PREFIX "cmd/frame"
+#define WEB_TELE_TEMP PIRFC_MQTT_PREFIX "tele/temp"
+#define WEB_TELE_HUM  PIRFC_MQTT_PREFIX "tele/hum"
+#define WEB_TELE_ETAT PIRFC_MQTT_PREFIX "tele/etat"
+
+/* Cadence des mesures DHT11 publiées à la page web. */
+#define WEB_SENSOR_PERIOD_S 5
+
+/* Ventilation MCZ « auto ». */
+#define WEB_FAN_AUTO 6
 
 /**
  * @brief Récupère la dernière trame attendue présente dans le tube (une par
@@ -555,6 +573,244 @@ static void menu_mcz(void) {
   printf("Scrutation de réception arrêtée.\n");
 }
 
+/* ---------------------------------------------------------------- */
+/* Mode 6 : pilotage web (MQTT)                                     */
+/* ---------------------------------------------------------------- */
+
+/* État du poêle publié à la page web. */
+typedef struct {
+  int mode_auto;  /* 0 = manuel, 1 = auto */
+  uint8_t power;  /* puissance : 1..5 */
+  uint8_t fan;    /* ventilation : 1..5, WEB_FAN_AUTO = auto */
+  int on;         /* 1 = allumé */
+  char frame[MCZ_FRAME_HEXLEN]; /* dernière trame émise */
+} web_state_t;
+
+/* Positionné par le gestionnaire SIGINT : sortie de la boucle web. */
+static volatile sig_atomic_t web_stop = 0;
+
+/**
+ * @brief Gestionnaire SIGINT du mode web : demande l'arrêt de la boucle.
+ *
+ * @param[in] sig  Numéro du signal reçu (SIGINT).
+ */
+static void web_sigint(int sig) {
+  (void)sig;
+  web_stop = 1;
+}
+
+/**
+ * @brief Publie l'état du poêle sur le topic d'état (message retenu).
+ *
+ * Format JSON, lu par la page web :
+ *   {"mode":"man","power":3,"fan":2,"on":true,"frame":"96FB..."}
+ *
+ * @param[in] st  État courant à publier.
+ */
+static void web_pub_etat(const web_state_t* st) {
+  char payload[160];
+
+  snprintf(payload, sizeof(payload),
+           "{\"mode\":\"%s\",\"power\":%u,\"fan\":%u,\"on\":%s,"
+           "\"frame\":\"%s\"}",
+           st->mode_auto ? "auto" : "man", (unsigned)st->power,
+           (unsigned)st->fan, st->on ? "true" : "false", st->frame);
+  if (pirfc_mqtt_publish(WEB_TELE_ETAT, payload, 1) != 0) {
+    fprintf(stderr, "Publication de l'état impossible.\n");
+  }
+}
+
+/**
+ * @brief Émet une trame radio puis met à jour l'état publié.
+ *
+ * La trame est émise sur TX_GPIO, journalisée dans LOG_PATH, gardée
+ * comme dernière trame émise, puis l'état est republié à la page.
+ *
+ * @param[in,out] st     État mis à jour (dernière trame).
+ * @param[in]     frame   Trame utile (21 chiffres hexa).
+ * @return 0 en cas de succès, -1 en cas d'échec de l'émission.
+ */
+static int web_envoi(web_state_t* st, const char* frame) {
+  printf("Trame émise : %s\n", frame);
+  fflush(stdout);
+
+  if (pirfc_signal_send(TX_GPIO, frame) != 0) {
+    fprintf(stderr, "Émission impossible (pigpiod ? format ?)\n");
+    return -1;
+  }
+  if (pirfc_outils_log_frame(LOG_PATH, frame) != 0) {
+    fprintf(stderr, "Journalisation impossible dans %s\n", LOG_PATH);
+  }
+  strncpy(st->frame, frame, sizeof(st->frame) - 1);
+  st->frame[sizeof(st->frame) - 1] = '\0';
+  web_pub_etat(st);
+  return 0;
+}
+
+/**
+ * @brief Traite une commande reçue de la page web (callback MQTT).
+ *
+ * Commandes acceptées (payload terminé par '\0') :
+ *   - cmd/mode  : "auto" (trame mode auto) ou "man" (trame ON avec la
+ *     puissance et la ventilation définies) ;
+ *   - cmd/power : "1".."5" (mise à jour, pas d'émission) ;
+ *   - cmd/fan   : "1".."5" ou "auto" (mise à jour, pas d'émission) ;
+ *   - cmd/onoff : "on" ou "off" (trame puissance avec les valeurs
+ *     définies) ;
+ *   - cmd/frame : trame brute (21 chiffres hexa) émise telle quelle.
+ *
+ * Les commandes invalides sont ignorées avec un message d'erreur.
+ *
+ * @param[in] topic    Topic complet du message.
+ * @param[in] payload  Payload du message.
+ * @param[in] user      État du poêle (web_state_t*).
+ */
+static void web_cmd(const char* topic, const char* payload, void* user) {
+  web_state_t* st = user;
+  char frame[MCZ_FRAME_HEXLEN];
+  long v = strtol(payload, NULL, 10);
+
+  if (strcmp(topic, WEB_CMD_MODE) == 0) {
+    if (strcmp(payload, "auto") == 0 &&
+        mcz_frame_mode_auto(0, frame) == 0) {
+      printf("Commande web : mode AUTO.\n");
+      st->mode_auto = 1;
+      web_envoi(st, frame);
+    } else if (strcmp(payload, "man") == 0 &&
+               mcz_frame_power(st->fan, st->power, true, frame) == 0) {
+      printf("Commande web : mode MAN (ON, P%u, vent %u).\n",
+             (unsigned)st->power, (unsigned)st->fan);
+      st->mode_auto = 0;
+      st->on = 1;
+      web_envoi(st, frame);
+    } else {
+      fprintf(stderr, "Commande web mode invalide : %s\n", payload);
+    }
+  } else if (strcmp(topic, WEB_CMD_POWER) == 0) {
+    if (v >= 1 && v <= 5) {
+      st->power = (uint8_t)v;
+      printf("Commande web : puissance %ld.\n", v);
+      web_pub_etat(st);
+    } else {
+      fprintf(stderr, "Commande web puissance invalide : %s\n", payload);
+    }
+  } else if (strcmp(topic, WEB_CMD_FAN) == 0) {
+    if (strcmp(payload, "auto") == 0) {
+      st->fan = WEB_FAN_AUTO;
+      printf("Commande web : ventilation auto.\n");
+      web_pub_etat(st);
+    } else if (v >= 1 && v <= 5) {
+      st->fan = (uint8_t)v;
+      printf("Commande web : ventilation %ld.\n", v);
+      web_pub_etat(st);
+    } else {
+      fprintf(stderr, "Commande web ventilation invalide : %s\n", payload);
+    }
+  } else if (strcmp(topic, WEB_CMD_ONOFF) == 0) {
+    bool on = strcmp(payload, "on") == 0;
+
+    if ((on || strcmp(payload, "off") == 0) &&
+        mcz_frame_power(st->fan, st->power, on, frame) == 0) {
+      printf("Commande web : %s (P%u, vent %u).\n", on ? "ON" : "OFF",
+             (unsigned)st->power, (unsigned)st->fan);
+      st->on = on ? 1 : 0;
+      st->mode_auto = 0;
+      web_envoi(st, frame);
+    } else {
+      fprintf(stderr, "Commande web on/off invalide : %s\n", payload);
+    }
+  } else if (strcmp(topic, WEB_CMD_FRAME) == 0) {
+    printf("Commande web : trame brute.\n");
+    if (web_envoi(st, payload) != 0) {
+      fprintf(stderr, "Trame brute rejetée : %s\n", payload);
+    }
+  } else {
+    fprintf(stderr, "Commande web inconnue : %s\n", topic);
+  }
+  fflush(stdout);
+}
+
+/**
+ * @brief Mode 6 : pilotage du poêle depuis la page web via MQTT.
+ *
+ * Le programme se connecte au broker mosquitto local (paquets
+ * mosquitto + libmosquitto-dev), s'abonne aux commandes de la page
+ * (pirfc/cmd/#) et publie :
+ *   - la température et l'humidité du DHT11 toutes les
+ *     WEB_SENSOR_PERIOD_S secondes (pirfc/tele/temp, pirfc/tele/hum) ;
+ *   - l'état du poêle après chaque commande (pirfc/tele/etat).
+ *
+ * La page web (web/index.html, servie par web/serve.py) dialogue
+ * directement avec le broker via WebSocket. Boucle infinie :
+ * Ctrl+C pour arrêter.
+ *
+ * @return 0 en cas de succès, -1 si pigpiod ou le broker est
+ *         injoignable.
+ */
+static int mode_web(void) {
+  web_state_t st = {0, 1, 1, 0, ""}; /* manuel, P1, vent 1, éteint */
+  time_t next_measure = time(NULL);
+  void (*old_sigint)(int);
+  int was_connected = 0;
+
+  printf("Pilotage web : broker MQTT %s:%d, mesures DHT11 toutes les "
+         "%d s.\n",
+         PIRFC_MQTT_HOST, PIRFC_MQTT_PORT, WEB_SENSOR_PERIOD_S);
+  printf("Page web : http://<ip-du-pi>:8080 — Ctrl+C pour arrêter.\n");
+  fflush(stdout);
+
+  if (pirfc_dht11_init() != 0) {
+    fprintf(stderr,
+            "Erreur : impossible de contacter pigpiod.\n"
+            "Vérifiez qu'il est actif : sudo systemctl status pigpiod\n");
+    return -1;
+  }
+  if (pirfc_mqtt_init(NULL, 0, web_cmd, &st) != 0) {
+    fprintf(stderr, "Erreur : impossible de contacter mosquitto.\n");
+    pirfc_dht11_cleanup();
+    return -1;
+  }
+
+  web_stop = 0;
+  old_sigint = signal(SIGINT, web_sigint);
+
+  while (!web_stop) {
+    pirfc_mqtt_loop(200);
+
+    /* Connexion (re)établie : republier l'état pour la page. */
+    if (!was_connected && pirfc_mqtt_connected()) {
+      web_pub_etat(&st);
+    }
+    was_connected = pirfc_mqtt_connected();
+
+    if (time(NULL) >= next_measure) {
+      int temp = 0;
+      int hum = 0;
+      char valeur[8];
+
+      next_measure = time(NULL) + WEB_SENSOR_PERIOD_S;
+      if (pirfc_dht11_read(&temp, &hum) == 0) {
+        snprintf(valeur, sizeof(valeur), "%d", temp);
+        pirfc_mqtt_publish(WEB_TELE_TEMP, valeur, 1);
+        snprintf(valeur, sizeof(valeur), "%d", hum);
+        pirfc_mqtt_publish(WEB_TELE_HUM, valeur, 1);
+        printf("Température : %d °C   Humidité : %d %%\n", temp, hum);
+      } else {
+        printf("Lecture DHT11 échouée, nouvel essai dans %d s.\n",
+               WEB_SENSOR_PERIOD_S);
+      }
+      fflush(stdout);
+    }
+  }
+
+  signal(SIGINT, old_sigint);
+  pirfc_mqtt_cleanup();
+  pirfc_dht11_cleanup();
+  pirfc_signal_cleanup();
+  printf("Pilotage web terminé.\n");
+  return 0;
+}
+
 /**
  * @brief Affiche le menu principal et lit le choix de l'utilisateur.
  *
@@ -580,6 +836,7 @@ static int menu_choice(void) {
       MODE_RX_S);
   printf("4 - Purge du journal des trames (%s)\n", LOG_PATH);
   printf("5 - Test émission trame MCZ\n");
+  printf("6 - Pilotage web (MQTT)\n");
   printf("0 - Quitter\n");
   printf("Choix : ");
   fflush(stdout);
@@ -625,6 +882,9 @@ int main(void) {
         break;
       case 5:
         menu_mcz();
+        break;
+      case 6:
+        mode_web();
         break;
       case 0:
         printf("Au revoir.\n");

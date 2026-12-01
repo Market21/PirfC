@@ -21,6 +21,7 @@ add_compile_options(
 add_executable(pirfc
     src/main.c
     src/mcz_frame.c
+    src/mqtt.c
     src/outils.c
     src/pirfc.c
     src/signal.c
@@ -32,6 +33,14 @@ target_include_directories(pirfc PRIVATE
 
 # DHT11 : accès GPIO via le daemon pigpiod (paquets pigpio + libpigpio-dev).
 target_link_libraries(pirfc PRIVATE pigpiod_if2)
+
+# MQTT : échanges avec la page web via le broker mosquitto local
+# (paquet libmosquitto-dev à installer sur le Pi).
+find_library(MOSQUITTO_LIB mosquitto)
+if(NOT MOSQUITTO_LIB)
+    message(FATAL_ERROR "libmosquitto introuvable : installez libmosquitto-dev (sudo apt install libmosquitto-dev)")
+endif()
+target_link_libraries(pirfc PRIVATE ${MOSQUITTO_LIB})
 
 # nanosleep()/sleep() : déclarations POSIX requises avec -std=c11 strict.
 target_compile_definitions(pirfc PRIVATE _POSIX_C_SOURCE=200809L)
