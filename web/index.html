@@ -355,13 +355,13 @@ function creerGraphe() {
           yAxisID: "y", tension: 0.3, ...style },
         { label: "Humidité (%)", data: pointsGraphe("hum"),
           borderColor: "#2471a3", backgroundColor: "transparent",
-          yAxisID: "y", tension: 0.3, ...style },
+          yAxisID: "y1", tension: 0.3, ...style },
         { label: "Puissance", data: pointsGraphe("puiss"),
           borderColor: "#0b6e4f", backgroundColor: "transparent",
-          yAxisID: "y1", stepped: true, ...style },
+          yAxisID: "y2", stepped: true, ...style },
         { label: "Ventilation", data: pointsGraphe("vent"),
           borderColor: "#8e44ad", backgroundColor: "transparent",
-          yAxisID: "y1", stepped: true, ...style }
+          yAxisID: "y2", stepped: true, ...style }
       ]
     },
     options: {
@@ -377,9 +377,17 @@ function creerGraphe() {
               "fr-FR", { hour: "2-digit", minute: "2-digit" })
           }
         },
-        y: { title: { display: true, text: "°C / %" } },
-        y1: { position: "right", min: 0, max: 6,
-              ticks: { stepSize: 1 },
+        /* Trois échelles distinctes : température à gauche,
+           humidité et puissance/ventilation empilées à droite. */
+        y: { title: { display: true, text: "Température (°C)" },
+             ticks: { color: "#c0392b" } },
+        y1: { position: "right",
+              title: { display: true, text: "Humidité (%)" },
+              ticks: { color: "#2471a3" },
+              grid: { drawOnChartArea: false } },
+        y2: { position: "right", min: 0, max: 6,
+              ticks: { stepSize: 1, color: "#0b6e4f" },
+              grid: { drawOnChartArea: false },
               title: { display: true, text: "Puissance / ventilation" } }
       },
       plugins: { legend: { labels: { boxWidth: 12 } } }
