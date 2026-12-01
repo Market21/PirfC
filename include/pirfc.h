@@ -111,23 +111,23 @@ int pirfc_signal_receive(int gpio, char *frame_hex, unsigned size,
 /* ---------------------------------------------------------------- */
 
 /**
- * @brief Enregistre une trame reçue dans un journal CSV horodaté.
+ * @brief Enregistre une trame reçue dans un journal CSV horodaté
+ *        (séparateur « ; »).
  *
  * Ajoute au fichier une ligne contenant :
- *   - l'horodatage local (AAAA-MM-JJ HH:MM:SS.mmm) ;
- *   - la trame brute : les 7 messages × 24 bits Manchester tels
- *     qu'ils sont émis sur l'air (42 chiffres hexa, les syncs 011
- *     ne sont pas comprises) ;
- *   - les données utiles : 7 messages × 12 bits (21 chiffres hexa).
+ *   - l'heure locale (AAAA-MM-JJ HH:MM:SS.mmm) ;
+ *   - la commande décodée selon le protocole MCZ : mode (MAN ou
+ *     AUTO), puissance, ventilation, on/off — « inconnue » si la
+ *     trame ne suit pas le protocole MCZ ;
+ *   - les données utiles, réduites au code de la commande
+ *     (3 chiffres hexa, champ commande de la trame).
  *
  * Format d'une ligne :
- *   horodatage,trame_brute,donnees_utiles
- *   2026-11-28 22:14:03.123,34D2...,ABC123DEF456789012345
+ *   heure;commande;donnees_utiles
+ *   2026-11-30 10:12:03.123;MAN, P1, vent 2, ON;A2B
  *
  * Le fichier est créé avec une ligne d'en-tête s'il n'existe pas,
- * puis complété à chaque appel. Le décodage de la trame brute est
- * déterministe : il est reconstruit à partir des données utiles
- * (Manchester IEEE 802.3, identique à l'émission).
+ * puis complété à chaque appel.
  *
  * @param[in] path       Chemin du journal (ex. "trames.log").
  * @param[in] frame_hex   Trame utile reçue (21 chiffres hexa, sortie
