@@ -17,11 +17,13 @@ import sys
 from pathlib import Path
 
 RACINE_WEB = Path(__file__).resolve().parent
+FICHIER_MESURES = RACINE_WEB.parent / "mesures.csv"
 PORT_DEFAUT = 8080
 
 
 class Gestionnaire(http.server.SimpleHTTPRequestHandler):
-    """Sert les fichiers de web/ sans mise en cache."""
+    """Sert les fichiers de web/ sans mise en cache, plus
+    l'historique des mesures (mesures.csv) sous /historique.csv."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(directory=str(RACINE_WEB), *args, **kwargs)
@@ -31,6 +33,28 @@ class Gestionnaire(http.server.SimpleHTTPRequestHandler):
         visibles après un simple rechargement."""
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
+
+    def do_GET(self):
+        """Expose l'historique du programme C (hors de web/), puis
+        laisse SimpleHTTPRequestHandler servir les fichiers."""
+        if self.path.split("?")[0] == "/historique.csv":
+            self.servir_fichier(FICHIER_MESURES, "text/csv; charset=utf-8")
+            return
+        super().do_GET()
+
+    def servir_fichier(self, chemin, type_mime):
+        """Sert le contenu d'un fichier hors du répertoire web/."""
+        try:
+            donnees = chemin.read_bytes()
+        except OSError:
+            self.send_error(404, "Historique indisponible (le programme "
+                                 "tourne-t-il en mode 6 ?)")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", type_mime)
+        self.send_header("Content-Length", str(len(donnees)))
+        self.end_headers()
+        self.wfile.write(donnees)
 
     def log_message(self, fmt, *args):
         """Journalise les requêtes sur la sortie d'erreur."""

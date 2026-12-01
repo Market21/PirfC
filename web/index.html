@@ -202,11 +202,23 @@
 </section>
 
 <section class="carte">
+  <h2>Historique 24 heures</h2>
+  <div style="height:16rem; position:relative;">
+    <canvas id="graphique"></canvas>
+  </div>
+  <p class="detail">Température et humidité relevées chaque minute ;
+  puissance et ventilation au moment de chaque commande (0 = OFF,
+  6 = ventilation auto). Les courbes vivent en direct pendant
+  l'affichage de la page.</p>
+</section>
+
+<section class="carte">
   <h2>Journal</h2>
   <div class="journal" id="journal"></div>
 </section>
 
 <script src="mqtt.min.js"></script>
+<script src="chart.umd.min.js"></script>
 <script>
 "use strict";
 
@@ -287,6 +299,114 @@ function afficherEtat(json) {
   afficherTrame(typeof json.frame === "string" ? json.frame : "");
 }
 
+/* ---- Graphique 24 h (historique CSV + points en direct) ---- */
+
+let graphe = null;
+let histData = { temp: [], hum: [], puiss: [], vent: [] };
+let histMax = 0; /* horodatage le plus récent du fichier */
+const direct = { temp: [], hum: [], puiss: [], vent: [] };
+
+function pointsGraphe(cle) {
+  return histData[cle].concat(direct[cle].filter((p) => p.x > histMax));
+}
+
+function rafraichirGraphe() {
+  if (!graphe) return;
+  ["temp", "hum", "puiss", "vent"].forEach((cle, i) => {
+    graphe.data.datasets[i].data = pointsGraphe(cle);
+  });
+  graphe.update("none");
+}
+
+/* Ajoute un point en direct (flux MQTT) à une courbe. */
+function ajouterDirect(cle, valeur) {
+  direct[cle].push({ x: Date.now(), y: valeur });
+  if (direct[cle].length > 400) direct[cle].shift();
+  rafraichirGraphe();
+}
+
+/* Parse le CSV : epoch;temp;hum;puissance;ventilation. */
+function lireHistorique(texte) {
+  const hist = { temp: [], hum: [], puiss: [], vent: [] };
+  let max = 0;
+  for (const ligne of texte.split("\n")) {
+    const c = ligne.trim().split(";");
+    if (c.length < 5 || !/^\d+$/.test(c[0])) continue; /* en-tête */
+    const t = Number(c[0]) * 1000;
+    if (t > max) max = t;
+    hist.temp.push({ x: t, y: c[1] === "" ? null : Number(c[1]) });
+    hist.hum.push({ x: t, y: c[2] === "" ? null : Number(c[2]) });
+    hist.puiss.push({ x: t, y: Number(c[3]) });
+    hist.vent.push({ x: t, y: Number(c[4]) });
+  }
+  histMax = max;
+  return hist;
+}
+
+function creerGraphe() {
+  const ctx = document.getElementById("graphique").getContext("2d");
+  const style = { borderWidth: 2, pointRadius: 0 };
+  graphe = new Chart(ctx, {
+    type: "line",
+    data: {
+      datasets: [
+        { label: "Température (°C)", data: pointsGraphe("temp"),
+          borderColor: "#c0392b", backgroundColor: "transparent",
+          yAxisID: "y", tension: 0.3, ...style },
+        { label: "Humidité (%)", data: pointsGraphe("hum"),
+          borderColor: "#2471a3", backgroundColor: "transparent",
+          yAxisID: "y", tension: 0.3, ...style },
+        { label: "Puissance", data: pointsGraphe("puiss"),
+          borderColor: "#0b6e4f", backgroundColor: "transparent",
+          yAxisID: "y1", stepped: true, ...style },
+        { label: "Ventilation", data: pointsGraphe("vent"),
+          borderColor: "#8e44ad", backgroundColor: "transparent",
+          yAxisID: "y1", stepped: true, ...style }
+      ]
+    },
+    options: {
+      animation: false,
+      parsing: false,
+      interaction: { mode: "nearest", intersect: false },
+      scales: {
+        x: {
+          type: "linear",
+          min: Date.now() - 24 * 3600 * 1000,
+          ticks: {
+            callback: (v) => new Date(v).toLocaleTimeString(
+              "fr-FR", { hour: "2-digit", minute: "2-digit" })
+          }
+        },
+        y: { title: { display: true, text: "°C / %" } },
+        y1: { position: "right", min: 0, max: 6,
+              ticks: { stepSize: 1 },
+              title: { display: true, text: "Puissance / ventilation" } }
+      },
+      plugins: { legend: { labels: { boxWidth: 12 } } }
+    }
+  });
+}
+
+/* Charge l'historique complet puis rafraîchit toutes les 30 s. */
+function chargerHistorique() {
+  fetch("/historique.csv")
+    .then((r) => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.text();
+    })
+    .then((texte) => {
+      histData = lireHistorique(texte);
+      if (!graphe) creerGraphe();
+      rafraichirGraphe();
+    })
+    .catch(() => {
+      if (!graphe) {
+        creerGraphe(); /* historique absent : graphique vide */
+        journaliser("Historique indisponible (programme en mode 6 ?)");
+      }
+    });
+}
+
 function connecter() {
   const hote = ($("hote").value || window.location.hostname || "").trim();
   if (!hote) {
@@ -317,10 +437,17 @@ function connecter() {
       $("temp").textContent = msg;
       $("maj").textContent = "Dernière mesure : " +
         new Date().toLocaleTimeString("fr-FR");
+      ajouterDirect("temp", Number(msg));
     } else if (topic === TOPICS.teleHum) {
       $("hum").textContent = msg;
+      ajouterDirect("hum", Number(msg));
     } else if (topic === TOPICS.teleEtat) {
-      try { afficherEtat(JSON.parse(msg)); } catch (e) { /* ignoré */ }
+      try {
+        const etat = JSON.parse(msg);
+        afficherEtat(etat);
+        ajouterDirect("puiss", etat.on ? etat.power : 0);
+        ajouterDirect("vent", etat.on ? etat.fan : 0);
+      } catch (e) { /* ignoré */ }
     }
   });
   client.on("reconnect", () => {
@@ -362,6 +489,8 @@ $("btn-trame").addEventListener("click", () => {
 });
 
 connecter();
+chargerHistorique();
+setInterval(chargerHistorique, 30000);
 </script>
 </body>
 </html>

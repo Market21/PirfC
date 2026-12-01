@@ -55,6 +55,14 @@
 /* Ventilation MCZ « auto ». */
 #define WEB_FAN_AUTO 6
 
+/* Historique des mesures pour le graphique de la page web (CSV,
+   créé dans le répertoire d'exécution). */
+#define HIST_PATH "mesures.csv"
+#define HIST_TMP "mesures.csv.tmp"
+#define HIST_PERIOD_S 60          /* une ligne périodique par minute */
+#define HIST_KEEP_S (24 * 60 * 60) /* conservation : dernières 24 h */
+#define HIST_PRUNE_S (60 * 60)     /* purge des vieilles lignes : 1/h */
+
 /**
  * @brief Récupère la dernière trame attendue présente dans le tube (une par
  *        émission, publiée par le processus émetteur avant d'émettre).
@@ -584,6 +592,8 @@ typedef struct {
   uint8_t fan;    /* ventilation : 1..5, WEB_FAN_AUTO = auto */
   int on;         /* 1 = allumé */
   char frame[MCZ_FRAME_HEXLEN]; /* dernière trame émise */
+  int temp;       /* dernière température lue, -1 si inconnue */
+  int hum;        /* dernière humidité lue, -1 si inconnue */
 } web_state_t;
 
 /* Positionné par le gestionnaire SIGINT : sortie de la boucle web. */
@@ -597,6 +607,86 @@ static volatile sig_atomic_t web_stop = 0;
 static void web_sigint(int sig) {
   (void)sig;
   web_stop = 1;
+}
+
+/**
+ * @brief Purge l'historique : réécrit le fichier sans les lignes
+ *        antérieures à limite (l'en-tête est conservé).
+ *
+ * @param[in] limite  Horodatage (time_t) au-delà duquel les lignes
+ *                    sont conservées.
+ */
+static void web_hist_purge(time_t limite) {
+  char ligne[128];
+  FILE* in = fopen(HIST_PATH, "r");
+  FILE* out;
+  int premiere = 1; /* l'en-tête CSV est toujours conservé */
+
+  if (in == NULL) {
+    return; /* rien à purger */
+  }
+  out = fopen(HIST_TMP, "w");
+  if (out == NULL) {
+    fclose(in);
+    return;
+  }
+  while (fgets(ligne, sizeof(ligne), in) != NULL) {
+    if (premiere || strtol(ligne, NULL, 10) >= (long)limite) {
+      fputs(ligne, out);
+    }
+    premiere = 0;
+  }
+  fclose(in);
+  if (fclose(out) == 0) {
+    remove(HIST_PATH);
+    rename(HIST_TMP, HIST_PATH);
+  }
+}
+
+/**
+ * @brief Ajoute une ligne à l'historique des mesures (HIST_PATH).
+ *
+ * Une ligne par appel, au format CSV :
+ *   epoch;temp;hum;puissance;ventilation
+ * La puissance et la ventilation valent 0 si le poêle est éteint.
+ * Les champs temp/hum sont vides tant qu'aucune lecture n'a réussi.
+ * Les lignes de plus de 24 h sont purgées une fois par heure.
+ *
+ * Appelé à chaque cadence HIST_PERIOD_S et à chaque changement d'état.
+ *
+ * @param[in] st  État courant (température/humidité incluses).
+ */
+static void web_historise(const web_state_t* st) {
+  static time_t derniere_purge = 0;
+  char t[12] = "";
+  char h[12] = "";
+  FILE* f;
+  time_t now = time(NULL);
+
+  if (now - derniere_purge >= HIST_PRUNE_S) {
+    web_hist_purge(now - HIST_KEEP_S);
+    derniere_purge = now;
+  }
+
+  if (st->temp >= 0) {
+    snprintf(t, sizeof(t), "%d", st->temp);
+  }
+  if (st->hum >= 0) {
+    snprintf(h, sizeof(h), "%d", st->hum);
+  }
+
+  f = fopen(HIST_PATH, "a");
+  if (f == NULL) {
+    fprintf(stderr, "Historisation impossible dans %s\n", HIST_PATH);
+    return;
+  }
+  if (ftell(f) == 0) {
+    fprintf(f, "epoch;temp;hum;puissance;ventilation\n");
+  }
+  fprintf(f, "%ld;%s;%s;%u;%u\n", (long)now, t, h,
+          st->on ? (unsigned)st->power : 0,
+          st->on ? (unsigned)st->fan : 0);
+  fclose(f);
 }
 
 /**
@@ -676,6 +766,7 @@ static void web_cmd(const char* topic, const char* payload, void* user) {
       printf("Commande web : mode AUTO.\n");
       st->mode_auto = 1;
       web_envoi(st, frame);
+      web_historise(st);
     } else if (strcmp(payload, "man") == 0 &&
                mcz_frame_power(st->fan, st->power, true, frame) == 0) {
       printf("Commande web : mode MAN (ON, P%u, vent %u).\n",
@@ -683,6 +774,7 @@ static void web_cmd(const char* topic, const char* payload, void* user) {
       st->mode_auto = 0;
       st->on = 1;
       web_envoi(st, frame);
+      web_historise(st);
     } else {
       fprintf(stderr, "Commande web mode invalide : %s\n", payload);
     }
@@ -691,6 +783,7 @@ static void web_cmd(const char* topic, const char* payload, void* user) {
       st->power = (uint8_t)v;
       printf("Commande web : puissance %ld.\n", v);
       web_pub_etat(st);
+      web_historise(st);
     } else {
       fprintf(stderr, "Commande web puissance invalide : %s\n", payload);
     }
@@ -699,10 +792,12 @@ static void web_cmd(const char* topic, const char* payload, void* user) {
       st->fan = WEB_FAN_AUTO;
       printf("Commande web : ventilation auto.\n");
       web_pub_etat(st);
+      web_historise(st);
     } else if (v >= 1 && v <= 5) {
       st->fan = (uint8_t)v;
       printf("Commande web : ventilation %ld.\n", v);
       web_pub_etat(st);
+      web_historise(st);
     } else {
       fprintf(stderr, "Commande web ventilation invalide : %s\n", payload);
     }
@@ -716,6 +811,7 @@ static void web_cmd(const char* topic, const char* payload, void* user) {
       st->on = on ? 1 : 0;
       st->mode_auto = 0;
       web_envoi(st, frame);
+      web_historise(st);
     } else {
       fprintf(stderr, "Commande web on/off invalide : %s\n", payload);
     }
@@ -741,15 +837,18 @@ static void web_cmd(const char* topic, const char* payload, void* user) {
  *   - l'état du poêle après chaque commande (pirfc/tele/etat).
  *
  * La page web (web/index.html, servie par web/serve.py) dialogue
- * directement avec le broker via WebSocket. Boucle infinie :
- * Ctrl+C pour arrêter.
+ * directement avec le broker via WebSocket. Les mesures et l'état
+ * sont aussi historisés dans mesures.csv (une ligne par minute et à
+ * chaque changement d'état, purge au-delà de 24 h) pour le graphique
+ * de la page. Boucle infinie : Ctrl+C pour arrêter.
  *
  * @return 0 en cas de succès, -1 si pigpiod ou le broker est
  *         injoignable.
  */
 static int mode_web(void) {
-  web_state_t st = {0, 1, 1, 0, ""}; /* manuel, P1, vent 1, éteint */
+  web_state_t st = {0, 1, 1, 0, "", -1, -1}; /* manuel, P1, vent 1, off */
   time_t next_measure = time(NULL);
+  time_t next_hist = time(NULL); /* première ligne dès le départ */
   void (*old_sigint)(int);
   int was_connected = 0;
 
@@ -790,6 +889,8 @@ static int mode_web(void) {
 
       next_measure = time(NULL) + WEB_SENSOR_PERIOD_S;
       if (pirfc_dht11_read(&temp, &hum) == 0) {
+        st.temp = temp;
+        st.hum = hum;
         snprintf(valeur, sizeof(valeur), "%d", temp);
         pirfc_mqtt_publish(WEB_TELE_TEMP, valeur, 1);
         snprintf(valeur, sizeof(valeur), "%d", hum);
@@ -800,6 +901,12 @@ static int mode_web(void) {
                WEB_SENSOR_PERIOD_S);
       }
       fflush(stdout);
+    }
+
+    /* Ligne périodique de l'historique (température + état courant). */
+    if (time(NULL) >= next_hist) {
+      next_hist = time(NULL) + HIST_PERIOD_S;
+      web_historise(&st);
     }
   }
 

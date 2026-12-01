@@ -237,7 +237,8 @@ PirfC/
 │   ├── pirfc.c             # Fonctions utilitaires (détection carte, DHT11)
 │   └── signal.c            # Émission / réception Manchester (via pigpiod)
 ├── web/
-│   ├── index.html          # Page de pilotage (HTML + JS)
+│   ├── index.html          # Page de pilotage (HTML + JS + graphique)
+│   ├── chart.umd.min.js    # Chart.js (graphique, servi localement)
 │   ├── mqtt.min.js         # Client MQTT navigateur (mqtt.js, servi localement)
 │   └── serve.py            # Serveur web (python3, port 8080)
 ├── install/
@@ -446,6 +447,29 @@ le champ « Broker ».
 
 Chaque trame émise sur commande web est aussi journalisée dans
 `trames.log` (comme en mode 5).
+
+### 8.5 Historique et graphique 24 h
+
+En mode 6, le programme historise ses mesures dans **`mesures.csv`**
+(répertoire d'exécution, créé au démarrage du mode) :
+
+```
+epoch;temp;hum;puissance;ventilation
+1796156914;18;63;0;0
+1796156929;18;63;4;3
+```
+
+- une ligne par **minute** (température, humidité, état du poêle) ;
+- une ligne **à chaque changement d'état** (commande mode, puissance,
+  ventilation, ON/OFF) ;
+- puissance et ventilation valent **0 quand le poêle est OFF** ;
+- les lignes de plus de **24 h** sont purgées une fois par heure.
+
+Le serveur web expose ce fichier sur **`/historique.csv`** : la page
+l'affiche en graphique (Chart.js, servi localement) — température et
+humidité à gauche, puissance et ventilation (escaliers, 0 = OFF,
+6 = ventilation auto) à droite. Le graphique se recharge toutes les
+30 s et reçoit en direct les mesures toutes les 5 s.
 
 ## 9. Étapes suivantes
 
