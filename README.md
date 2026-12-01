@@ -224,25 +224,35 @@ Réception 1 : 93FA2D64B0E7C815A2F3B (identique à l'émission)
 
 ```
 PirfC/
-├── CMakeLists.txt          # Build CMake (cible : exécutable "pirfc")
+├── CMakeLists.txt           # Build CMake (cible : exécutable "pirfc")
+├── pirfc-console.sh          # Menu interactif en SSH (service en pause)
 ├── include/
-│   ├── mcz_frame.h        # Trames MCZ (puissance, ventilation, modes)
-│   ├── pirfc.h            # API publique du projet
-│   └── pirfc_mqtt.h       # Client MQTT (échanges avec la page web)
+│   ├── config.h             # Réglages : GPIO, délais, chemins, topics
+│   ├── console.h            # Aides de saisie clavier des menus
+│   ├── mcz_frame.h          # Trames MCZ (puissance, ventilation, modes)
+│   ├── mode_web.h           # Mode 6 : pilotage web (MQTT)
+│   ├── modes_test.h         # Modes de test interactifs (1 à 5)
+│   ├── pirfc.h              # API publique du projet
+│   └── pirfc_mqtt.h         # Client MQTT (échanges avec la page web)
 ├── src/
-│   ├── main.c              # Point d'entrée
-│   ├── mcz_frame.c         # Construction des trames MCZ
-│   ├── mqtt.c              # Client MQTT (libmosquitto)
-│   ├── outils.c            # Journalisation CSV des trames reçues
-│   ├── pirfc.c             # Fonctions utilitaires (détection carte, DHT11)
-│   └── signal.c            # Émission / réception Manchester (via pigpiod)
+│   ├── main.c               # Point d'entrée et menu principal
+│   ├── console.c            # Saisies clavier des menus
+│   ├── mcz_frame.c          # Construction des trames MCZ
+│   ├── mode_web.c           # Pilotage web (mode 6)
+│   ├── modes_test.c         # Modes de test interactifs (1 à 5)
+│   ├── mqtt.c               # Client MQTT (libmosquitto)
+│   ├── outils.c             # Journalisation CSV des trames reçues
+│   ├── pirfc.c              # Fonctions utilitaires (détection carte, DHT11)
+│   └── signal.c             # Émission / réception Manchester (via pigpiod)
 ├── web/
-│   ├── index.html          # Page de pilotage (HTML + JS + graphique)
-│   ├── chart.umd.min.js    # Chart.js (graphique, servi localement)
-│   ├── mqtt.min.js         # Client MQTT navigateur (mqtt.js, servi localement)
-│   └── serve.py            # Serveur web (python3, port 8080)
+│   ├── index.html           # Page de pilotage (HTML + JS + graphique)
+│   ├── chart.umd.min.js     # Chart.js (graphique, servi localement)
+│   ├── mqtt.min.js          # Client MQTT navigateur (mqtt.js, servi localement)
+│   └── serve.py             # Serveur web (python3, port 8080)
 ├── install/
-│   └── mosquitto-pirfc.conf # Listener mosquitto MQTT + WebSocket
+│   ├── mosquitto-pirfc.conf # Listener mosquitto MQTT + WebSocket
+│   ├── pirfc.service        # Service systemd : pilotage web (mode 6)
+│   └── pirfc-web.service    # Service systemd : serveur web
 ├── .vscode/
 │   ├── settings.json       # Réglages (format, LF/UTF-8, SSH FS)
 │   ├── c_cpp_properties.json  # IntelliSense (fichiers du Pi, C11)
@@ -407,19 +417,39 @@ La configuration ajoute deux listeners au broker : **1883** (MQTT,
 programme C et clients `mosquitto_pub/sub`) et **9001**
 (WebSocket, page web), sans authentification (réseau local de test).
 
-### 8.2 Lancement
+### 8.2 Lancement au démarrage (services systemd)
 
-Sur le Pi (deux terminaux SSH ou deux `nohup`) :
+Le programme et la page web démarrent automatiquement à la mise sous
+tension du Pi. Installation (une seule fois, après compilation) :
+
+```bash
+sudo cp install/pirfc.service install/pirfc-web.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now pirfc pirfc-web
+```
+
+- `pirfc.service` lance `./build/pirfc web` (mode 6, sans menu) ;
+  journal : `journalctl -u pirfc -f`
+- `pirfc-web.service` lance le serveur de la page (port 8080) ;
+- mosquitto et pigpiod sont déjà des services activés.
+
+La page est disponible dès le boot : **http://\<ip-du-pi\>:8080**.
+Gestion manuelle : `sudo systemctl stop|start|restart pirfc pirfc-web`.
+
+### 8.2 Menu interactif en SSH (sans arrêter le service)
+
+Le service occupe le MQTT et la radio. Pour retrouver le menu complet
+en SSH, le script fourni met le service en pause le temps de la
+session, puis le relance à la sortie :
 
 ```bash
 cd ~/PirfC
-python3 web/serve.py &       # serveur web : port 8080
-./build/pirfc                # puis choix 6 dans le menu
+./pirfc-console.sh
 ```
 
-La page est alors disponible depuis le PC :
-**http://\<ip-du-pi\>:8080** (ex. `http://192.168.1.24:8080`).
-Arrêter le mode 6 par `Ctrl+C`.
+Équivalent manuel : `sudo systemctl stop pirfc`, `./build/pirfc`,
+puis `sudo systemctl start pirfc`. Le programme accepte aussi le
+lancement direct d'un mode : `./build/pirfc web` (mode 6, sans menu).
 
 ### 8.3 Topics MQTT
 

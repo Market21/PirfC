@@ -20,7 +20,10 @@ add_compile_options(
 
 add_executable(pirfc
     src/main.c
+    src/console.c
     src/mcz_frame.c
+    src/mode_web.c
+    src/modes_test.c
     src/mqtt.c
     src/outils.c
     src/pirfc.c

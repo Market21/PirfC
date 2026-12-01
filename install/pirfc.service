@@ -1,0 +1,24 @@
+# Service PirfC : pilotage web du poêle MCZ (mode 6, MQTT).
+# Installation sur le Raspberry Pi :
+#   sudo cp install/pirfc.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now pirfc
+#
+# Journal : journalctl -u pirfc -f
+# Menu interactif en SSH : ./pirfc-console.sh (met le service en pause).
+
+[Unit]
+Description=PirfC : pilotage web du poele MCZ (MQTT)
+After=network-online.target mosquitto.service pigpiod.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dietpi
+WorkingDirectory=/home/dietpi/PirfC
+ExecStart=/home/dietpi/PirfC/build/pirfc web
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
