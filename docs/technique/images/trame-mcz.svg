@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="560" font-family="Arial, sans-serif">
+  <style>
+    .cellule { fill: #eef2fb; stroke: #4a6fa5; stroke-width: 1.5; }
+    .cmd { fill: #fdeedd; stroke: #c8794a; stroke-width: 1.5; }
+    .titre { font-size: 19px; font-weight: bold; fill: #222; }
+    .mono { font-family: Consolas, monospace; font-size: 17px; fill: #222; }
+    .groupe { font-size: 15px; font-weight: bold; fill: #333; }
+    .note { font-size: 14px; fill: #555; }
+    .lien { stroke: #888; stroke-width: 1.5; fill: none; }
+  </style>
+
+  <text x="50" y="40" class="titre">Trame MCZ : 21 nibbles (84 bits) émis en Manchester</text>
+
+  <!-- 21 cellules de nibbles -->
+  <!-- Adresse : 96FB9B813 -->
+  <g>
+    <rect x="60" y="70" width="50" height="46" class="cellule"/><text x="85" y="100" text-anchor="middle" class="mono">9</text>
+    <rect x="110" y="70" width="50" height="46" class="cellule"/><text x="135" y="100" text-anchor="middle" class="mono">6</text>
+    <rect x="160" y="70" width="50" height="46" class="cellule"/><text x="185" y="100" text-anchor="middle" class="mono">F</text>
+    <rect x="210" y="70" width="50" height="46" class="cellule"/><text x="235" y="100" text-anchor="middle" class="mono">B</text>
+    <rect x="260" y="70" width="50" height="46" class="cellule"/><text x="285" y="100" text-anchor="middle" class="mono">9</text>
+    <rect x="310" y="70" width="50" height="46" class="cellule"/><text x="335" y="100" text-anchor="middle" class="mono">B</text>
+    <rect x="360" y="70" width="50" height="46" class="cellule"/><text x="385" y="100" text-anchor="middle" class="mono">8</text>
+    <rect x="410" y="70" width="50" height="46" class="cellule"/><text x="435" y="100" text-anchor="middle" class="mono">1</text>
+    <rect x="460" y="70" width="50" height="46" class="cellule"/><text x="485" y="100" text-anchor="middle" class="mono">3</text>
+    <text x="285" y="58" text-anchor="middle" class="groupe">Adresse (fixe) — 9 nibbles</text>
+  </g>
+  <!-- Commande : n10 n11 n12 -->
+  <g>
+    <rect x="510" y="70" width="50" height="46" class="cmd"/><text x="535" y="100" text-anchor="middle" class="mono">n10</text>
+    <rect x="560" y="70" width="50" height="46" class="cmd"/><text x="585" y="100" text-anchor="middle" class="mono">n11</text>
+    <rect x="610" y="70" width="50" height="46" class="cmd"/><text x="635" y="100" text-anchor="middle" class="mono">n12</text>
+    <text x="585" y="58" text-anchor="middle" class="groupe">Commande — 12 bits</text>
+  </g>
+  <!-- Marqueur : DFB -->
+  <g>
+    <rect x="660" y="70" width="50" height="46" class="cellule"/><text x="685" y="100" text-anchor="middle" class="mono">D</text>
+    <rect x="710" y="70" width="50" height="46" class="cellule"/><text x="735" y="100" text-anchor="middle" class="mono">F</text>
+    <rect x="760" y="70" width="50" height="46" class="cellule"/><text x="785" y="100" text-anchor="middle" class="mono">B</text>
+    <text x="735" y="58" text-anchor="middle" class="groupe">Marqueur (fixe)</text>
+  </g>
+  <!-- Checksum 24 bits : 6 nibbles -->
+  <g>
+    <rect x="810" y="70" width="50" height="46" class="cellule"/><text x="835" y="100" text-anchor="middle" class="mono">cs1</text>
+    <rect x="860" y="70" width="50" height="46" class="cellule"/><text x="885" y="100" text-anchor="middle" class="mono">cs2</text>
+    <rect x="910" y="70" width="50" height="46" class="cellule"/><text x="935" y="100" text-anchor="middle" class="mono">cs3</text>
+    <rect x="960" y="70" width="50" height="46" class="cellule"/><text x="985" y="100" text-anchor="middle" class="mono">cs4</text>
+    <rect x="1010" y="70" width="50" height="46" class="cellule"/><text x="1035" y="100" text-anchor="middle" class="mono">cs5</text>
+    <rect x="1060" y="70" width="50" height="46" class="cellule"/><text x="1085" y="100" text-anchor="middle" class="mono">cs6</text>
+    <text x="960" y="58" text-anchor="middle" class="groupe">Checksum — 24 bits (XOR linéaire des bits de commande)</text>
+  </g>
+
+  <text x="1150" y="100" class="note">n10 = 8 + ventilation (1..5, 6 = auto)</text>
+  <text x="1150" y="122" class="note">n11 : fonction (on/off, mode…)</text>
+  <text x="1150" y="144" class="note">n12 : puissance (1..5)</text>
+
+  <!-- Message 12 bits -->
+  <text x="60" y="200" class="titre" font-size="17">Un message sur le port radio</text>
+  <rect x="60" y="215" width="180" height="44" fill="#fdeedd" stroke="#c8794a" stroke-width="1.5"/>
+  <text x="150" y="243" text-anchor="middle" class="mono">sync : 011</text>
+  <rect x="240" y="215" width="440" height="44" fill="#eef2fb" stroke="#4a6fa5" stroke-width="1.5"/>
+  <text x="460" y="243" text-anchor="middle" class="mono">12 bits de commande (n10 n11 n12)</text>
+  <text x="720" y="243" class="note">7 messages par trame, émise 5 fois de suite,</text>
+  <text x="720" y="265" class="note">répétitions séparées par 9 bits à 0.</text>
+
+  <!-- Manchester -->
+  <text x="60" y="340" class="titre" font-size="17">Encodage Manchester (demi-bit : 415 µs, convention IEEE 802.3)</text>
+
+  <!-- axe du signal -->
+  <g>
+    <path d="M 60 470 H 100 L 100 380 H 140 L 140 470 H 180 L 180 380 H 220 L 220 470 H 260 L 260 380 H 300 L 300 470 H 340 L 340 380 H 380 L 380 470 H 420 L 420 380 H 460 L 460 470 H 640"
+      stroke="#333" stroke-width="2.5" fill="none"/>
+  </g>
+
+  <!-- graduations bits -->
+  <g stroke="#999" stroke-width="1">
+    <line x1="60" y1="470" x2="60" y2="490"/><line x1="100" y1="470" x2="100" y2="490"/>
+    <line x1="140" y1="470" x2="140" y2="490"/><line x1="180" y1="470" x2="180" y2="490"/>
+    <line x1="220" y1="470" x2="220" y2="490"/><line x1="260" y1="470" x2="260" y2="490"/>
+    <line x1="300" y1="470" x2="300" y2="490"/><line x1="340" y1="470" x2="340" y2="490"/>
+    <line x1="380" y1="470" x2="380" y2="490"/><line x1="420" y1="470" x2="420" y2="490"/>
+    <line x1="460" y1="470" x2="460" y2="490"/>
+  </g>
+  <text x="120" y="512" text-anchor="middle" class="note">bit 0 (sync)</text>
+  <text x="200" y="512" text-anchor="middle" class="note">bit 1 (sync)</text>
+  <text x="280" y="512" text-anchor="middle" class="note">bit 1 (sync)</text>
+  <text x="400" y="512" text-anchor="middle" class="note">donnée</text>
+
+  <text x="700" y="400" class="note">bit 0 : niveau bas puis haut</text>
+  <text x="700" y="424" class="note">bit 1 : niveau haut puis bas</text>
+  <text x="700" y="448" class="note">chaque demi-bit dure 415 µs</text>
+  <text x="700" y="472" class="note">l'émission d'une trame bloque ~0,41 s</text>
+  <text x="700" y="496" class="note">(ondes matérielles pigpio : timing exact)</text>
+</svg>

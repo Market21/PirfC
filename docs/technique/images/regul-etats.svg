@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="820" font-family="Arial, sans-serif">
+  <defs>
+    <marker id="fleche" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#333"/>
+    </marker>
+  </defs>
+  <style>
+    .etat { fill: #eef2fb; stroke: #4a6fa5; stroke-width: 2.5; rx: 14; }
+    .allume { fill: #fdeedd; stroke: #c8794a; stroke-width: 2.5; }
+    .verrou { fill: #f3e6f5; stroke: #8e5aa8; stroke-width: 2.5; }
+    .titre { font-size: 19px; font-weight: bold; fill: #222; }
+    .nom { font-size: 18px; font-weight: bold; fill: #222; }
+    .detail { font-size: 14px; fill: #555; }
+    .transition { font-size: 14.5px; fill: #1a4d8f; font-weight: bold; }
+    .fleche { stroke: #333; stroke-width: 2; fill: none; marker-end: url(#fleche); }
+  </style>
+
+  <text x="50" y="42" class="titre">Mode REGUL : machine à états (seuils et délais par défaut)</text>
+
+  <!-- VEILLE -->
+  <rect x="80" y="100" width="300" height="130" class="etat" rx="14"/>
+  <text x="230" y="140" text-anchor="middle" class="nom">VEILLE</text>
+  <text x="230" y="168" text-anchor="middle" class="detail">poêle éteint</text>
+  <text x="230" y="190" text-anchor="middle" class="detail">T >= Tmin (19 °C)</text>
+  <text x="230" y="212" text-anchor="middle" class="detail">aucune condition en attente</text>
+
+  <!-- ATTENTE-BAS -->
+  <rect x="880" y="100" width="340" height="130" class="etat" rx="14"/>
+  <text x="1050" y="140" text-anchor="middle" class="nom">ATTENTE-BAS</text>
+  <text x="1050" y="168" text-anchor="middle" class="detail">poêle éteint, T &lt; Tmin</text>
+  <text x="1050" y="190" text-anchor="middle" class="detail">compteur de durée froide actif</text>
+  <text x="1050" y="212" text-anchor="middle" class="detail">(remis à zéro si T >= Tmin)</text>
+
+  <!-- EN CHAUFFE -->
+  <rect x="480" y="330" width="360" height="210" class="allume" rx="14"/>
+  <text x="660" y="368" text-anchor="middle" class="nom">EN CHAUFFE (P1, vent 3)</text>
+  <text x="660" y="398" text-anchor="middle" class="detail">allumage : 15 min continues sous Tmin</text>
+  <text x="660" y="428" text-anchor="middle" class="detail">« duree-mini » : moins d'une heure de marche</text>
+  <text x="660" y="452" text-anchor="middle" class="detail">( extinction impossible )</text>
+  <text x="660" y="482" text-anchor="middle" class="detail">« en-chauffe » : marche normale</text>
+  <text x="660" y="506" text-anchor="middle" class="detail">« arret-proche » : T &gt; Tmax, compteur actif</text>
+
+  <!-- VERROUILLAGE -->
+  <rect x="80" y="560" width="340" height="150" class="verrou" rx="14"/>
+  <text x="250" y="600" text-anchor="middle" class="nom">VERROUILLAGE</text>
+  <text x="250" y="628" text-anchor="middle" class="detail">poêle éteint (après extinction</text>
+  <text x="250" y="650" text-anchor="middle" class="detail">par dépassement de Tmax)</text>
+  <text x="250" y="678" text-anchor="middle" class="detail">aucun rallumage pendant 1 h,</text>
+  <text x="250" y="700" text-anchor="middle" class="detail">même si T &lt; Tmin</text>
+
+  <!-- VEILLE -> ATTENTE-BAS -->
+  <path d="M 385 150 L 875 150" class="fleche"/>
+  <text x="630" y="140" text-anchor="middle" class="transition">T &lt; Tmin : le compteur de froid démarre</text>
+
+  <!-- ATTENTE-BAS -> VEILLE -->
+  <path d="M 875 190 L 385 190" class="fleche"/>
+  <text x="630" y="216" text-anchor="middle" class="transition">T &gt;= Tmin : compteur remis à zéro</text>
+
+  <!-- ATTENTE-BAS -> EN CHAUFFE -->
+  <path d="M 1050 235 L 1050 280 L 690 280 L 660 325" class="fleche"/>
+  <text x="935" y="300" text-anchor="middle" class="transition">15 min continues sous Tmin</text>
+  <text x="935" y="320" text-anchor="middle" class="transition">(et verrou levé)</text>
+
+  <!-- EN CHAUFFE -> VERROUILLAGE -->
+  <path d="M 480 450 L 300 450 L 250 555" class="fleche"/>
+  <text x="330" y="430" text-anchor="middle" class="transition">marche >= 1 h ET</text>
+  <text x="330" y="450" text-anchor="middle" class="transition">T &gt; Tmax (21 °C) pendant 15 min</text>
+  <text x="330" y="470" text-anchor="middle" class="transition">continues : extinction</text>
+
+  <!-- VERROUILLAGE -> VEILLE -->
+  <path d="M 230 555 L 230 235" class="fleche"/>
+  <text x="245" y="400" class="transition">fin du verrouillage (1 h)</text>
+
+  <!-- VERROUILLAGE -> ATTENTE-BAS (froid continu pendant le verrou) -->
+  <path d="M 425 660 L 1180 660 L 1180 235" class="fleche"/>
+  <text x="800" y="650" text-anchor="middle" class="transition">le froid peut être compté pendant le verrou :</text>
+  <text x="800" y="672" text-anchor="middle" class="transition">rallumage possible dès la levée si 15 min atteintes</text>
+</svg>

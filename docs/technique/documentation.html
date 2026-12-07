@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>PirfC — Documentation technique</title>
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 11pt; color: #222; }
+  h1 { font-size: 22pt; color: #1a4d8f; }
+  h2 { font-size: 16pt; color: #1a4d8f; border-bottom: 2px solid #1a4d8f; padding-bottom: 3px; margin-top: 28px; }
+  h3 { font-size: 13pt; color: #2a2a2a; margin-top: 20px; }
+  code, pre { font-family: Consolas, "Courier New", monospace; }
+  pre { background: #f4f4f4; border: 1px solid #ddd; padding: 8px; font-size: 9.5pt; }
+  table { border-collapse: collapse; font-size: 10pt; }
+  th { background: #eef2fb; text-align: left; }
+  th, td { border: 1px solid #999; padding: 4px 8px; vertical-align: top; }
+  img { border: 1px solid #ccc; }
+  .legende { font-size: 9pt; color: #666; font-style: italic; }
+  .note { background: #fff8e6; border: 1px solid #e0c060; padding: 6px 10px; font-size: 10pt; }
+</style>
+</head>
+<body>
+
+<h1>PirfC — Documentation technique</h1>
+<p><b>Pilotage d'un poêle MCZ par Raspberry Pi — version 0.1.0</b></p>
+<p>PirfC transforme un Raspberry Pi Model B Rev 2 en passerelle de pilotage pour un poêle à granulés MCZ : le poêle est piloté par radio 434,5 MHz (protocole de sa télécommande, réf. 41451111800), la température ambiante est mesurée par un capteur DHT11, et une page web hébergée sur le Pi permet de tout contrôler depuis un navigateur — y compris un mode de régulation automatique en température (mode REGUL).</p>
+
+<h2>1. Vue d'ensemble</h2>
+<p>Le système se répartit en quatre briques :</p>
+<table>
+<tr><th>Brique</th><th>Rôle</th><th>Technologie</th></tr>
+<tr><td>Programme C <b>pirfc</b></td><td>Cœur du système : capteur DHT11, émission/réception radio, trames MCZ, régulation, historisation, dialogues MQTT</td><td>C11, CMake, pigpiod, libmosquitto</td></tr>
+<tr><td>Broker <b>mosquitto</b></td><td>Bus de messages entre le programme C et la page web</td><td>MQTT (1883) + WebSocket (9001)</td></tr>
+<tr><td>Serveur web <b>serve.py</b></td><td>Distribue la page web et l'historique des mesures</td><td>Python 3 (http.server), port 80</td></tr>
+<tr><td>Page web <b>index.html</b></td><td>Interface utilisateur : commandes, graphique 24 h, réglages de la régulation</td><td>HTML/JS, mqtt.js, Chart.js</td></tr>
+</table>
+<p>Tout tourne sur le Raspberry Pi, administrable en SSH (menu interactif ou services systemd). La page est accessible sur le réseau local à l'adresse <b>http://poele.home</b>.</p>
+
+<h2>2. Architecture matérielle</h2>
+<table>
+<tr><th>Élément</th><th>Caractéristiques</th></tr>
+<tr><td>Raspberry Pi</td><td>Model B Rev 2 (ARMv6, 700 MHz), DietPi, Ethernet — hostname <b>poele</b>, IP 192.168.1.24</td></tr>
+<tr><td>Émetteur radio</td><td>OOK 434,5 MHz, relié au GPIO 17 (broche physique 11)</td></tr>
+<tr><td>Récepteur radio</td><td>OOK 434,5 MHz, relié au GPIO 27 (broche physique 13)</td></tr>
+<tr><td>Capteur DHT11</td><td>Température (précision 1 °C) et humidité (1 %), GPIO 4</td></tr>
+<tr><td>Poêle MCZ</td><td>Récepteur radio 434,5 MHz (télécommande réf. 41451111800)</td></tr>
+</table>
+<p>Le daemon <b>pigpiod</b> donne au programme C un accès aux GPIO avec un timing matériel exact : indispensable sur l'ARMv6 pour émettre le protocole Manchester au demi-bit de 415 µs (ondes matérielles pigpio, sans charge processeur).</p>
+
+<h2>3. Architecture logicielle</h2>
+<img src="images/architecture-globale.png" width="620">
+<p class="legende">Figure 1 — Architecture globale : la page web ne parle jamais directement au poêle ; tous les échanges applicatifs passent par le broker MQTT.</p>
+<p>Trois flux principaux traversent le système :</p>
+<ul>
+<li><b>Commandes</b> : navigateur → MQTT/WebSocket (port 9001) → broker → programme C → trame radio MCZ → poêle.</li>
+<li><b>Télémétrie</b> : DHT11 → programme C → broker (topics <code>pirfc/tele/...</code>) → navigateur ; en parallèle, historisation CSV.</li>
+<li><b>Page et historique</b> : navigateur → serve.py (port 80) → page web + fichier <code>mesures.csv</code> (24 h) servi sous <code>/historique.csv</code>.</li>
+</ul>
+<img src="images/organisation-modules.png" width="620">
+<p class="legende">Figure 2 — Organisation des modules du programme C et de la partie web. Le module regul (régulation) est volontairement pur : aucune entrée/sortie, testable sans matériel.</p>
+<p>Le programme est organisé en couches : les modules d'application (<code>main.c</code>, <code>modes_test.c</code>, <code>mode_web.c</code>) s'appuient sur des services métier (<code>regul.c</code>, <code>mcz_frame.c</code>, <code>mqtt.c</code>, <code>outils.c</code>, <code>pirfc.c</code>, <code>signal.c</code>, <code>console.c</code>), eux-mêmes au-dessus de la plate-forme (pigpiod, libmosquitto). Tous les réglages — GPIO, délais, chemins, topics MQTT — sont centralisés dans <code>include/config.h</code>.</p>
+
+<h2>4. Protocole radio MCZ</h2>
+<img src="images/trame-mcz.png" width="620">
+<p class="legende">Figure 3 — Structure d'une trame MCZ (21 nibbles = 84 bits) et encodage Manchester du port radio.</p>
+<h3>4.1 Structure de la trame</h3>
+<table>
+<tr><th>Champ</th><th>Longueur</th><th>Contenu</th></tr>
+<tr><td>Adresse</td><td>9 nibbles</td><td><code>96FB9B813</code>, fixe : identifie la paire poêle/télécommande</td></tr>
+<tr><td>Commande</td><td>12 bits (3 nibbles)</td><td>n10 = 8 + ventilation (1..5, 6 = auto), n11 = fonction (on/off, mode…), n12 = puissance (1..5)</td></tr>
+<tr><td>Marqueur</td><td>3 nibbles</td><td><code>DFB</code>, fixe</td></tr>
+<tr><td>Checksum</td><td>24 bits</td><td>XOR linéaire des bits du champ commande</td></tr>
+</table>
+<h3>4.2 Encodage radio</h3>
+<p>Chaque message de 12 bits est précédé de la synchronisation <code>011</code> puis encodé en <b>Manchester</b> (convention IEEE 802.3 : 1 = niveau haut puis bas, 0 = bas puis haut) au rythme d'un demi-bit de <b>415 µs</b>. La trame complète compte 7 messages et est émise <b>5 fois</b> de suite, les répétitions séparées par 9 bits à 0. L'émission bloque environ 0,41 s ; elle est pilotée par une onde matérielle pigpio (timing exact même sur ARMv6). La réception décode la sync 011 devant <b>chaque</b> message, par fenêtres d'écoute de 250 ms.</p>
+<h3>4.3 Commandes gérées</h3>
+<table>
+<tr><th>Commande</th><th>Générateur (mcz_frame.c)</th><th>Usage</th></tr>
+<tr><td>Puissance / ON / OFF</td><td><code>mcz_frame_power(fan, power, on, out)</code></td><td>Allumage et extinction avec ventilation et puissance</td></tr>
+<tr><td>Ventilation</td><td><code>mcz_frame_fan(fan, out)</code></td><td>Changement de ventilation (1..5, auto)</td></tr>
+<tr><td>Mode AUTO</td><td><code>mcz_frame_mode_auto(fan, out)</code></td><td>Régulation confiée au poêle</td></tr>
+<tr><td>Mode MAN</td><td><code>mcz_command_mode_man(vent)</code></td><td>Équivalent à ON P1</td></tr>
+</table>
+<p>Toute trame reçue est décodée puis journalisée dans <code>trames.log</code> (CSV : horodatage, commande décodée, données utiles), par <code>outils.c</code>.</p>
+
+<h2>5. Programme C : module par module</h2>
+<h3>5.1 main.c — point d'entrée et menu</h3>
+<p>Sans argument, <code>pirfc</code> affiche le menu interactif (terminal local ou SSH) : mode 1 test radio, mode 2 lecture DHT11, mode 3 réception seule, mode 4 purge du journal, mode 5 émission MCZ, mode 6 pilotage web, 0 quitter. Avec l'argument <code>web</code>, il lance directement le mode 6 — c'est la forme utilisée par le service systemd <code>pirfc.service</code> au démarrage du Pi.</p>
+<h3>5.2 modes_test.c — modes de test (1 à 5)</h3>
+<p>Modes de validation matérielle : test radio (émission/réception de trames aléatoires via fork et tube), lecture du capteur, réception journalisée, purge du journal, sous-menu d'émission MCZ avec processus scrutateur. Chaque mode est autonome, l'état n'est partagé que par les constantes de <code>config.h</code>.</p>
+<h3>5.3 mcz_frame.c — génération des trames</h3>
+<p>Construit les trames complètes à partir du champ commande (adresse + commande + marqueur + checksum). Les fonctions <code>mcz_command*</code> produisent le champ 12 bits ; <code>mcz_command_hex</code> le convertit en 3 chiffres hexa. Le module est pur (aucune E/S) — voir figure 3.</p>
+<h3>5.4 signal.c — émission/réception Manchester</h3>
+<p><code>pirfc_signal_send(gpio, trame)</code> : encode en Manchester et émet via une onde matérielle pigpio (5 répétitions, ~0,41 s). <code>pirfc_signal_receive(gpio, buf, taille, timeout_ms)</code> : écoute le récepteur par fenêtres de 250 ms jusqu'à décodage d'une trame valide ou expiration du délai.</p>
+<h3>5.5 pirfc.c — capteur DHT11 et utilitaires</h3>
+<p><code>pirfc_dht11_init/_read/_cleanup</code> gèrent le capteur (une lecture au plus toutes les 2 s, trame invalide = -1). <code>pirfc_get_board_model</code> lit le modèle de la carte depuis <code>/proc/cpuinfo</code>.</p>
+<h3>5.6 outils.c — journalisation</h3>
+<p><code>pirfc_outils_log_frame(path, trame)</code> ajoute une ligne CSV horodatée dans <code>trames.log</code> (créé avec en-tête) ; <code>pirfc_outils_random_frame</code> génère une trame aléatoire pour les tests.</p>
+<h3>5.7 mqtt.c — client MQTT</h3>
+<p>Encapsule libmosquitto : connexion au broker local, abonnement à <code>pirfc/cmd/#</code>, publication avec option <i>retain</i>, reconnexion automatique dans <code>pirfc_mqtt_loop(ms)</code>. Les messages reçus sont recopiés et transmis au callback du pilote.</p>
+<h3>5.8 mode_web.c — mode 6, pilotage web</h3>
+<p>Boucle principale du service :</p>
+<ul>
+<li><b>Commandes reçues</b> (callback <code>web_cmd</code>) : mode AUTO/MAN, puissance (1..5), ventilation (1..5/auto), ON/OFF, trame brute (21 chiffres hexa), et toutes les commandes du mode REGUL. Chaque commande valide produit une trame MCZ émise, journalisée, et un republication de l'état.</li>
+<li><b>Mesures</b> : lecture du DHT11 toutes les 5 s, publication sur <code>pirfc/tele/temp</code> et <code>pirfc/tele/hum</code>, et évaluation de la régulation si le mode REGUL est actif.</li>
+<li><b>Historisation</b> : une ligne par minute dans <code>mesures.csv</code> (24 h glissantes, purge horaire) et la même ligne dans l'archive de la semaine (voir §8).</li>
+<li><b>État</b> : le poêle (mode, puissance, ventilation, allumé, dernière trame) et la régulation (active, phase, réglages) sont publiés en JSON retenu sur <code>pirfc/tele/etat</code> ; toute commande manuelle (mode ou ON/OFF) désactive la régulation.</li>
+</ul>
+<p>Arrêt propre sur SIGINT/SIGTERM (Ctrl+C ou <code>systemctl stop</code>) : les connexions pigpiod et mosquitto sont refermées avant de rendre la main.</p>
+<h3>5.9 regul.c — mode REGUL (régulation en température)</h3>
+<img src="images/regul-etats.png" width="620">
+<p class="legende">Figure 4 — Machine à états du mode REGUL avec les réglages par défaut (seuils 19/21 °C, délais 15 min, durées 1 h).</p>
+<p>La régulation pilote le poêle en mode manuel selon la température ambiante mesurée :</p>
+<ul>
+<li><b>Allumage</b> : température <b>sous Tmin</b> pendant <b>15 minutes continues</b> (délai réglable) → allumage à <b>puissance 1, ventilation 3</b>. Toute mesure repassant au-dessus de Tmin remet le compteur à zéro.</li>
+<li><b>Durée minimale</b> : après un allumage, le poêle fonctionne <b>au moins une heure</b>, même si Tmax est dépassé entre-temps.</li>
+<li><b>Extinction</b> : température <b>au-dessus de Tmax</b> pendant <b>15 minutes continues</b> et marche d'au moins une heure → extinction.</li>
+<li><b>Verrouillage</b> : après une extinction, <b>aucun rallumage pendant une heure</b>, même si la température repasse sous Tmin (le compteur de froid peut toutefois s'accumuler pendant le verrou : le rallumage est alors possible dès la levée).</li>
+</ul>
+<img src="images/regul-chronologie.png" width="620">
+<p class="legende">Figure 5 — Chronologie type d'un cycle : descente sous Tmin, allumage retardé de 15 min, marche minimale d'une heure, extinction, verrouillage, rallumage.</p>
+<p>Le module est <b>purement décisionnel</b> : le temps et la température sont passés en argument (<code>regul_evaluer(etat, config, maintenant, temp)</code>), aucune E/S. Il publie aussi sa phase courante (<code>regul_phase</code>) : veille, attente-bas, verrouillage, en-chauffe, duree-mini, arret-proche. Les réglages (seuils et temporisations) sont modifiables à chaud depuis la page web, validés par <code>regul_config_valide</code> (seuil bas strictement inférieur au seuil haut, délais strictement positifs).</p>
+
+<h2>6. Serveur web et page de pilotage</h2>
+<h3>6.1 serve.py</h3>
+<p>Serveur HTTP minimaliste (Python 3, <code>http.server</code> multi-threads) lancé par <code>pirfc-web.service</code> sur le <b>port 80</b>. Il sert le répertoire <code>web/</code> sans mise en cache (en-tête <code>no-store</code>) et expose <code>mesures.csv</code> (l'historique 24 h) sous l'URL <code>/historique.csv</code>. Le port 80 est lié <b>sans root</b> grâce à la capacité systemd <code>CAP_NET_BIND_SERVICE</code> accordée au seul service.</p>
+<h3>6.2 index.html</h3>
+<p>Page unique en thème sombre, adaptée à un affichage mural ou mobile :</p>
+<ul>
+<li><b>Mesures en direct</b> : température et humidité reçues en MQTT toutes les 5 s, état Allumé/Éteint.</li>
+<li><b>Commandes</b> : mode AUTO/MANUEL, segments de puissance (1..5) et de ventilation (1..5/auto), boutons Allumer/Éteindre, émission de trame brute.</li>
+<li><b>Carte Régulation</b> : activation du mode REGUL (bouton Activer/Désactiver), affichage de la phase en clair (en veille, allumage attendu, verrouillage…), seuils de température min/max, et un menu repliable des temporisations (délai seuil bas, délai seuil haut, verrouillage, durée minimale — en minutes, plages validées avant émission).</li>
+<li><b>Graphique 24 h</b> : Chart.js, échelles distinctes (température 0-40 °C à gauche, humidité 0-100 % à droite), recharge de l'historique toutes les 30 s, points en direct par MQTT.</li>
+<li><b>Détails techniques</b> : état complet, dernière trame découpée (identifiant, commande, marqueur, checksum), journal des échanges.</li>
+</ul>
+<p>La page se connecte automatiquement au broker WebSocket de la machine qui la sert (<code>ws://poele.home:9001</code>) ; les champs de réglage ne sont pas écrasés pendant la saisie, et l'état retenu MQTT resynchronise tout navigateur qui se connecte.</p>
+
+<h2>7. Bus MQTT : topics et messages</h2>
+<table>
+<tr><th>Topic</th><th>Sens</th><th>Payload</th><th>Rôle</th></tr>
+<tr><td><code>pirfc/cmd/mode</code></td><td>page → pirfc</td><td>auto / man</td><td>Mode AUTO (régulation du poêle) ou MANUEL</td></tr>
+<tr><td><code>pirfc/cmd/power</code></td><td>page → pirfc</td><td>1..5</td><td>Puissance (appliquée à la prochaine commande)</td></tr>
+<tr><td><code>pirfc/cmd/fan</code></td><td>page → pirfc</td><td>1..5 / auto</td><td>Ventilation</td></tr>
+<tr><td><code>pirfc/cmd/onoff</code></td><td>page → pirfc</td><td>on / off</td><td>Allume/éteint avec les réglages courants</td></tr>
+<tr><td><code>pirfc/cmd/frame</code></td><td>page → pirfc</td><td>21 chiffres hexa</td><td>Émission d'une trame brute</td></tr>
+<tr><td><code>pirfc/cmd/regul</code></td><td>page → pirfc</td><td>on / off</td><td>Active/désactive la régulation</td></tr>
+<tr><td><code>pirfc/cmd/regul/tmin</code>, <code>tmax</code></td><td>page → pirfc</td><td>°C (5..30 / 10..35)</td><td>Seuils de la régulation</td></tr>
+<tr><td><code>pirfc/cmd/regul/delai/bas|haut|verrou|mini</code></td><td>page → pirfc</td><td>minutes (1..1440 / 0..1440)</td><td>Temporisations de la régulation</td></tr>
+<tr><td><code>pirfc/tele/temp</code>, <code>hum</code></td><td>pirfc → page</td><td>ex. 18</td><td>Mesures DHT11 toutes les 5 s (retenues)</td></tr>
+<tr><td><code>pirfc/tele/etat</code></td><td>pirfc → page</td><td>JSON</td><td>État complet (retenu) — voir ci-dessous</td></tr>
+</table>
+<p>Format du JSON d'état :</p>
+<pre>{"mode":"man","power":1,"fan":3,"on":true,"frame":"96FB9B813...",
+ "regul":{"actif":true,"phase":"en-chauffe","tmin":19,"tmax":21,
+          "delaiBas":15,"delaiHaut":15,"verrou":60,"dureeMini":60}}</pre>
+
+<h2>8. Données persistantes</h2>
+<table>
+<tr><th>Fichier</th><th>Format</th><th>Rétention</th><th>Taille</th></tr>
+<tr><td><code>trames.log</code></td><td>CSV : horodatage ; commande décodée ; données utiles</td><td>Manuelle (purge par le mode 4 du menu)</td><td>Variable</td></tr>
+<tr><td><code>mesures.csv</code></td><td>CSV : <code>epoch;temp;hum;puissance;ventilation</code>, une ligne par minute + une par changement d'état</td><td>24 h glissantes (purge une fois par heure)</td><td>~30 Ko</td></tr>
+<tr><td><code>archive/mesures-AAAA-SNN.csv</code></td><td>Même format, un fichier par semaine ISO (ex. mesures-2026-W50.csv), en-tête à chaque fichier</td><td>Illimitée (aucune purge)</td><td>~210 Ko/semaine (~11 Mo/an)</td></tr>
+</table>
+<p>Les horodatages sont des epoch universels (UTC) ; l'horloge du Pi est réglée sur le fuseau Europe/Paris, utilisé pour les noms de fichiers d'archive (les semaines basculent à minuit local). Le champ puissance/ventilation vaut 0 quand le poêle est éteint.</p>
+
+<h2>9. Services systemd et exploitation</h2>
+<table>
+<tr><th>Service</th><th>Lance</th><th>Détails</th></tr>
+<tr><td><code>pirfc.service</code></td><td><code>build/pirfc web</code></td><td>Mode 6 sans menu, démarrage au boot, relance sur échec</td></tr>
+<tr><td><code>pirfc-web.service</code></td><td><code>web/serve.py 80</code></td><td>Port 80 sans root (CAP_NET_BIND_SERVICE)</td></tr>
+<tr><td><code>mosquitto</code></td><td>broker</td><td>listeners 1883 (MQTT) et 9001 (WebSocket), sans authentification</td></tr>
+<tr><td><code>pigpiod</code></td><td>daemon GPIO</td><td>Accès GPIO et ondes radio</td></tr>
+</table>
+<p><b>Installation</b> (sur le Pi) : paquets <code>pigpio libpigpio-dev libmosquitto-dev mosquitto mosquitto-clients python3</code> ; copie de <code>install/mosquitto-pirfc.conf</code> dans <code>/etc/mosquitto/conf.d/</code>, des deux fichiers service dans <code>/etc/systemd/system/</code> ; build CMake (<code>cmake -S . -B build &amp;&amp; cmake --build build</code>).</p>
+<p><b>Mise à jour</b> : transfert des sources (git), recompilation, puis <code>sudo systemctl restart pirfc</code>. Le menu interactif en SSH est disponible sans arrêter le service via <code>pirfc-console.sh</code> (met le service en pause le temps de la session).</p>
+<p><b>Accès</b> : la page est servie sur <b>http://poele.home</b> — le nom <code>poele</code> est le hostname du Pi, résolu par la Livebox pour tous les clients DHCP du réseau. L'adresse IP directe (http://192.168.1.24) fonctionne également.</p>
+
+<h2>10. Tests</h2>
+<p>Le module de régulation, pur, est couvert par <code>tests/test_regul.c</code> (cible CMake optionnelle) :</p>
+<pre>cmake -DPIRFC_BUILD_TESTS=ON .. &amp;&amp; cmake --build . &amp;&amp; ctest</pre>
+<table>
+<tr><th>Scénario</th><th>Vérifie</th></tr>
+<tr><td>Allumage</td><td>15 min continues sous Tmin, compteur remis à zéro par une remontée, seuils stricts (19,0 °C n'est pas « sous 19 »)</td></tr>
+<tr><td>Extinction</td><td>Aucune extinction avant l'heure de marche minimale, extinction à l'échéance</td></tr>
+<tr><td>Surchauffe interrompue</td><td>Le compteur de durée chaude ne compte que les périodes continues au-dessus de Tmax</td></tr>
+<tr><td>Verrouillage</td><td>Aucun rallumage pendant l'heure suivant une extinction, rallumage à la levée si le froid est déjà compté</td></tr>
+<tr><td>Reprise après verrou</td><td>Un passage fugitif sous Tmin ne suffit pas : les 15 min doivent être continues</td></tr>
+<tr><td>Phases</td><td>Chaque phase de regul_phase selon l'état</td></tr>
+<tr><td>Validation des réglages</td><td>Seuils croisés et délais nuls refusés</td></tr>
+<tr><td>Réglages modifiés</td><td>Allumage et extinction suivent de nouveaux seuils et temporisations</td></tr>
+</table>
+<p>Résultat au 07/12/2026 : 8 scénarios, tous réussis (gcc sur le Pi et MSVC sur PC de développement). Les autres modules se valident par les modes de test 1 à 5 du menu (radio, capteur, réception, journalisation, émission MCZ).</p>
+
+<h2>11. Sécurité et limites connues</h2>
+<ul>
+<li><b>Périmètre réseau local uniquement</b> : le broker mosquitto accepte les connexions anonymes et la page n'a pas d'authentification — adapté à un réseau domestique fermé, à ne pas exposer sur Internet.</li>
+<li><b>Pas de HTTPS</b> : les échanges HTTP/WebSocket sont en clair sur le LAN.</li>
+<li><b>Pas de retour d'état du poêle</b> : le poêle n'accuse pas réception ; l'état publié reflète les commandes émises par PirfC (une trame émise est considérée appliquée).</li>
+<li><b>Capteur DHT11</b> : précision 1 °C et lectures parfois invalides ; la régulation ne décompte pas les périodes sur les lectures manquées (une lecture échouée ne remet pas les compteurs à zéro).</li>
+<li><b>IP par DHCP</b> : l'adresse du Pi est stable par bail (réservation recommandée sur la box) ; le nom poele.home suit automatiquement une éventuelle nouvelle adresse.</li>
+</ul>
+
+<h2>12. Annexe A — constantes de réglage (include/config.h)</h2>
+<table>
+<tr><th>Constante</th><th>Valeur</th><th>Rôle</th></tr>
+<tr><td><code>TX_GPIO</code> / <code>RX_GPIO</code></td><td>17 / 27</td><td>GPIO de l'émetteur / récepteur radio (numérotation BCM)</td></tr>
+<tr><td><code>FRAME_DIGITS</code></td><td>21</td><td>Longueur d'une trame utile (7 messages × 12 bits)</td></tr>
+<tr><td><code>LOG_PATH</code></td><td>trames.log</td><td>Journal CSV des trames</td></tr>
+<tr><td><code>HIST_PATH</code> / <code>HIST_TMP</code></td><td>mesures.csv / .tmp</td><td>Historique 24 h du graphique / fichier temporaire de purge</td></tr>
+<tr><td><code>ARCHIVE_DIR</code></td><td>archive</td><td>Répertoire des archives hebdomadaires</td></tr>
+<tr><td><code>WEB_SENSOR_PERIOD_S</code></td><td>5 s</td><td>Cadence des mesures DHT11 publiées</td></tr>
+<tr><td><code>WEB_FAN_AUTO</code></td><td>6</td><td>Code de la ventilation « auto »</td></tr>
+<tr><td><code>HIST_PERIOD_S</code> / <code>HIST_KEEP_S</code> / <code>HIST_PRUNE_S</code></td><td>60 s / 24 h / 1 h</td><td>Ligne par minute, conservation 24 h, purge horaire</td></tr>
+<tr><td><code>REGUL_TEMP_MIN</code> / <code>REGUL_TEMP_MAX</code></td><td>19 / 21 °C</td><td>Seuils de régulation par défaut</td></tr>
+<tr><td><code>REGUL_SEUIL_BAS_MIN</code> / <code>REGUL_SEUIL_HAUT_MIN</code></td><td>15 / 15 min</td><td>Durées continues sous/au-dessus des seuils</td></tr>
+<tr><td><code>REGUL_VERROU_MIN</code> / <code>REGUL_DUREE_MINI_MIN</code></td><td>60 / 60 min</td><td>Verrouillage après extinction / marche minimale</td></tr>
+<tr><td><code>REGUL_POWER</code> / <code>REGUL_FAN</code></td><td>1 / 3</td><td>Puissance et ventilation d'allumage en régulation</td></tr>
+</table>
+
+<h2>13. Annexe B — arborescence du projet</h2>
+<pre>PirfC/
+├── CMakeLists.txt           Build CMake (cible pirfc, option PIRFC_BUILD_TESTS)
+├── pirfc-console.sh          Menu interactif en SSH (service en pause)
+├── include/                  En-têtes (config.h : tous les réglages)
+├── src/
+│   ├── main.c                Point d'entrée, menu principal
+│   ├── console.c             Aides de saisie clavier
+│   ├── mcz_frame.c           Trames MCZ (commandes, checksum)
+│   ├── modes_test.c          Modes de test 1 à 5
+│   ├── mode_web.c            Mode 6 : pilotage web + régulation + historique
+│   ├── mqtt.c                Client MQTT (libmosquitto)
+│   ├── outils.c              Journalisation CSV, trames aléatoires
+│   ├── pirfc.c               DHT11, détection de carte
+│   ├── regul.c               Mode REGUL (logique pure)
+│   └── signal.c              Émission/réception Manchester (pigpiod)
+├── tests/test_regul.c        Tests unitaires de la régulation
+├── web/
+│   ├── index.html            Page de pilotage (HTML + JS)
+│   ├── serve.py              Serveur web (port 80)
+│   ├── mqtt.min.js            Client MQTT navigateur
+│   └── chart.umd.min.js      Chart.js (graphique)
+├── install/                  mosquitto-pirfc.conf, pirfc.service, pirfc-web.service
+└── docs/technique/           Cette documentation (HTML, DOCX, PDF, schémas SVG)</pre>
+
+<p class="legende">PirfC v0.1.0 — document généré le 7 décembre 2026. Les réglages cités sont les valeurs par défaut ; tous sont modifiables dans include/config.h (recompilation) ou depuis la page web (régulation).</p>
+
+</body>
+</html>
