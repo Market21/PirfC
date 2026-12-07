@@ -252,7 +252,7 @@ PirfC/
 │   ├── index.html           # Page de pilotage (HTML + JS + graphique)
 │   ├── chart.umd.min.js     # Chart.js (graphique, servi localement)
 │   ├── mqtt.min.js          # Client MQTT navigateur (mqtt.js, servi localement)
-│   └── serve.py             # Serveur web (python3, port 8080)
+│   └── serve.py             # Serveur web (python3, port 80)
 ├── install/
 │   ├── mosquitto-pirfc.conf # Listener mosquitto MQTT + WebSocket
 │   ├── pirfc.service        # Service systemd : pilotage web (mode 6)
@@ -404,7 +404,7 @@ web (`web/serve.py`) ne fait que distribuer la page : tous les
 échanges applicatifs passent par mosquitto.
 
 ```
-Navigateur ──HTTP──> serve.py (port 8080)     page web
+Navigateur ──HTTP──> serve.py (port 80)         page web
 Navigateur ──MQTT/WS──> mosquitto (port 9001)
 pirfc (mode 6) ──MQTT──> mosquitto (port 1883)
 ```
@@ -434,10 +434,15 @@ sudo systemctl enable --now pirfc pirfc-web
 
 - `pirfc.service` lance `./build/pirfc web` (mode 6, sans menu) ;
   journal : `journalctl -u pirfc -f`
-- `pirfc-web.service` lance le serveur de la page (port 8080) ;
+- `pirfc-web.service` lance le serveur de la page (port 80, lié
+  sans root grâce à la capacité systemd `CAP_NET_BIND_SERVICE`) ;
 - mosquitto et pigpiod sont déjà des services activés.
 
-La page est disponible dès le boot : **http://\<ip-du-pi\>:8080**.
+La page est disponible dès le boot : **http://poele.home** — le nom
+`poele` vient du hostname du Pi (`/etc/hostname`), résolu par la
+Livebox pour les clients DHCP. Elle reste aussi accessible par
+**http://\<ip-du-pi\>**. Pour un autre nom, changer le hostname puis
+renouveler le bail DHCP (redémarrage du Pi le plus simple).
 Gestion manuelle : `sudo systemctl stop|start|restart pirfc pirfc-web`.
 
 ### 8.2 Menu interactif en SSH (sans arrêter le service)

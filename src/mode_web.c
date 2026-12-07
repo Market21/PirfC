@@ -546,7 +546,7 @@ int mode_web(void) {
   printf("Pilotage web : broker MQTT %s:%d, mesures DHT11 toutes les "
          "%d s.\n",
          PIRFC_MQTT_HOST, PIRFC_MQTT_PORT, WEB_SENSOR_PERIOD_S);
-  printf("Page web : http://<ip-du-pi>:8080\n");
+  printf("Page web : http://poele.home (ou http://<ip-du-pi>)\n");
   fflush(stdout);
 
   if (pirfc_dht11_init() != 0) {

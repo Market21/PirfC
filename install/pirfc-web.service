@@ -1,10 +1,10 @@
-# Service PirfC : serveur web de la page de pilotage (port 8080).
+# Service PirfC : serveur web de la page de pilotage (port 80).
 # Installation sur le Raspberry Pi :
 #   sudo cp install/pirfc-web.service /etc/systemd/system/
 #   sudo systemctl daemon-reload
 #   sudo systemctl enable --now pirfc-web
 #
-# Page : http://<ip-du-pi>:8080
+# Page : http://poele.home (nom DHCP du Pi) ou http://<ip-du-pi>
 
 [Unit]
 Description=PirfC : serveur web de la page de pilotage
@@ -14,9 +14,13 @@ After=network.target
 Type=simple
 User=dietpi
 WorkingDirectory=/home/dietpi/PirfC
-ExecStart=/usr/bin/python3 /home/dietpi/PirfC/web/serve.py
+ExecStart=/usr/bin/python3 /home/dietpi/PirfC/web/serve.py 80
 Restart=on-failure
 RestartSec=5
+# Port 80 (< 1024) sans lancer le serveur en root : seule la
+# capacité de lier un port privilégié est donnée au processus.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target

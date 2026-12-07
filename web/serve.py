@@ -6,6 +6,11 @@ Usage (sur le Raspberry Pi, depuis la racine du projet) :
     python3 web/serve.py          # écoute sur le port 8080
     python3 web/serve.py 9090     # port personnalisé
 
+Le service pirfc-web.service lance ce serveur sur le port 80 :
+la page est alors accessible par http://poele.home (nom DHCP du Pi
+défini dans /etc/hostname, résolu par la Livebox) ou par
+http://<ip-du-pi>.
+
 La page servie (web/index.html) dialogue en MQTT sur WebSocket avec
 le broker mosquitto local (port 9001) : ce serveur ne fait que
 distribuer les fichiers, aucun échange applicatif ne le traverse.
