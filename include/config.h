@@ -37,8 +37,9 @@
 /* ---- Fichiers (relatifs au répertoire d'exécution) ---------------- */
 
 #define LOG_PATH  "trames.log"  /* journal CSV des trames */
-#define HIST_PATH "mesures.csv" /* historique du graphique web */
+#define HIST_PATH "mesures.csv" /* historique du graphique web (24 h) */
 #define HIST_TMP  "mesures.csv.tmp" /* fichier temporaire de la purge */
+#define ARCHIVE_DIR "archive" /* archives hebdomadaires de l'historique */
 
 /* ---- Mode REGUL : régulation en température ----------------------- */
 

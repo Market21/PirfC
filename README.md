@@ -510,7 +510,15 @@ epoch;temp;hum;puissance;ventilation
 - une ligne **à chaque changement d'état** (commande mode, puissance,
   ventilation, ON/OFF) ;
 - puissance et ventilation valent **0 quand le poêle est OFF** ;
-- les lignes de plus de **24 h** sont purgées une fois par heure.
+- les lignes de plus de **24 h** sont purgées une fois par heure : ce
+  fichier reste dédié au graphique de la page (~30 Ko).
+
+Chaque ligne est aussi ajoutée à une **archive hebdomadaire**,
+**`archive/mesures-AAAA-SNN.csv`** (semaine ISO, par ex.
+`mesures-2025-W48.csv`) : un fichier par semaine, jamais purgé
+(~210 Ko par semaine, ~11 Mo par an). Le changement de semaine ouvre
+le fichier suivant sans coupure ni doublon ; `mesures.csv` garde ses
+24 h glissantes pour le graphique.
 
 Le serveur web expose ce fichier sur **`/historique.csv`** : la page
 l'affiche en graphique (Chart.js, servi localement) — température et

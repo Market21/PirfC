@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #include "config.h"
@@ -92,14 +93,81 @@ static void web_hist_purge(time_t limite) {
   }
 }
 
+/* En-tête CSV des fichiers d'historique (24 h et archives). */
+#define HIST_ENTETE "epoch;temp;hum;puissance;ventilation\n"
+
 /**
- * @brief Ajoute une ligne à l'historique des mesures (HIST_PATH).
+ * @brief Formate une ligne d'historique commune au fichier 24 h et à
+ *        l'archive hebdomadaire.
+ *
+ * @param[in]  st           État courant (température/humidité incluses).
+ * @param[in]  maintenant   Horodatage de la ligne.
+ * @param[out] buf          Tampon de sortie (64 octets suffisent).
+ * @param[in]  taille       Taille du tampon.
+ */
+static void web_hist_ligne(const web_state_t* st, time_t maintenant,
+                           char* buf, size_t taille) {
+  char t[12] = "";
+  char h[12] = "";
+
+  if (st->temp >= 0) {
+    snprintf(t, sizeof(t), "%d", st->temp);
+  }
+  if (st->hum >= 0) {
+    snprintf(h, sizeof(h), "%d", st->hum);
+  }
+  snprintf(buf, taille, "%ld;%s;%s;%u;%u\n", (long)maintenant, t, h,
+           st->on ? (unsigned)st->power : 0,
+           st->on ? (unsigned)st->fan : 0);
+}
+
+/**
+ * @brief Ajoute une ligne à l'archive de la semaine en cours.
+ *
+ * Le fichier est nommé d'après la semaine ISO locale, par exemple
+ * archive/mesures-2025-W48.csv : un changement de semaine ouvre le
+ * fichier suivant, sans coupure ni doublon. Contrairement à HIST_PATH,
+ * les archives ne sont jamais purgées : elles conservent tout
+ * l'historique (~210 Ko par semaine).
+ *
+ * @param[in] ligne        Ligne déjà formatée (web_hist_ligne).
+ * @param[in] maintenant   Horodatage de la ligne.
+ */
+static void web_hist_archive(const char* ligne, time_t maintenant) {
+  char semaine[16];
+  char chemin[64];
+  struct tm* tm = localtime(&maintenant);
+  FILE* f;
+
+  if (tm == NULL ||
+      strftime(semaine, sizeof(semaine), "%G-W%V", tm) == 0) {
+    return; /* date illisible : ligne perdue pour l'archive seule */
+  }
+  mkdir(ARCHIVE_DIR, 0755); /* créé au premier besoin, sinon sans effet */
+  snprintf(chemin, sizeof(chemin), "%s/mesures-%s.csv", ARCHIVE_DIR,
+           semaine);
+  f = fopen(chemin, "a");
+  if (f == NULL) {
+    fprintf(stderr, "Archivage impossible dans %s\n", chemin);
+    return;
+  }
+  if (ftell(f) == 0) {
+    fputs(HIST_ENTETE, f);
+  }
+  fputs(ligne, f);
+  fclose(f);
+}
+
+/**
+ * @brief Ajoute une ligne à l'historique des mesures (HIST_PATH) puis
+ *        à l'archive de la semaine (web_hist_archive).
  *
  * Une ligne par appel, au format CSV :
  *   epoch;temp;hum;puissance;ventilation
  * La puissance et la ventilation valent 0 si le poêle est éteint.
  * Les champs temp/hum sont vides tant qu'aucune lecture n'a réussi.
- * Les lignes de plus de 24 h sont purgées une fois par heure.
+ * HIST_PATH ne garde que les dernières 24 h (purge une fois par
+ * heure) pour le graphique web ; l'archive, elle, conserve tout.
  *
  * Appelé à chaque cadence HIST_PERIOD_S et à chaque changement d'état.
  *
@@ -107,8 +175,7 @@ static void web_hist_purge(time_t limite) {
  */
 static void web_historise(const web_state_t* st) {
   static time_t derniere_purge = 0;
-  char t[12] = "";
-  char h[12] = "";
+  char ligne[64];
   FILE* f;
   time_t now = time(NULL);
 
@@ -117,12 +184,7 @@ static void web_historise(const web_state_t* st) {
     derniere_purge = now;
   }
 
-  if (st->temp >= 0) {
-    snprintf(t, sizeof(t), "%d", st->temp);
-  }
-  if (st->hum >= 0) {
-    snprintf(h, sizeof(h), "%d", st->hum);
-  }
+  web_hist_ligne(st, now, ligne, sizeof(ligne));
 
   f = fopen(HIST_PATH, "a");
   if (f == NULL) {
@@ -130,12 +192,12 @@ static void web_historise(const web_state_t* st) {
     return;
   }
   if (ftell(f) == 0) {
-    fprintf(f, "epoch;temp;hum;puissance;ventilation\n");
+    fputs(HIST_ENTETE, f);
   }
-  fprintf(f, "%ld;%s;%s;%u;%u\n", (long)now, t, h,
-          st->on ? (unsigned)st->power : 0,
-          st->on ? (unsigned)st->fan : 0);
+  fputs(ligne, f);
   fclose(f);
+
+  web_hist_archive(ligne, now);
 }
 
 /**
