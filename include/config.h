@@ -40,6 +40,17 @@
 #define HIST_PATH "mesures.csv" /* historique du graphique web */
 #define HIST_TMP  "mesures.csv.tmp" /* fichier temporaire de la purge */
 
+/* ---- Mode REGUL : régulation en température ----------------------- */
+
+#define REGUL_TEMP_MIN 19 /* °C : allumage sous ce seuil */
+#define REGUL_TEMP_MAX 21 /* °C : extinction au-dessus */
+#define REGUL_SEUIL_BAS_MIN   15 /* minutes sous temp_min avant allumage */
+#define REGUL_SEUIL_HAUT_MIN  15 /* minutes au-dessus de temp_max avant extinction */
+#define REGUL_VERROU_MIN     60 /* minutes sans rallumage après extinction */
+#define REGUL_DUREE_MINI_MIN 60 /* minutes de fonctionnement minimales */
+#define REGUL_POWER 1 /* puissance d'allumage en régulation */
+#define REGUL_FAN   3 /* ventilation d'allumage en régulation */
+
 /* ---- Pilotage web (mode 6) ----------------------------------------- */
 
 #define WEB_SENSOR_PERIOD_S 5 /* cadence des mesures DHT11 publiées */
@@ -57,6 +68,16 @@
 #define WEB_CMD_FAN   PIRFC_MQTT_PREFIX "cmd/fan"
 #define WEB_CMD_ONOFF PIRFC_MQTT_PREFIX "cmd/onoff"
 #define WEB_CMD_FRAME PIRFC_MQTT_PREFIX "cmd/frame"
+
+/* Commandes du mode REGUL : activation et réglages. Les temporisations
+   sont exprimées en minutes dans les payloads. */
+#define WEB_CMD_REGUL          PIRFC_MQTT_PREFIX "cmd/regul"
+#define WEB_CMD_REGUL_TMIN     PIRFC_MQTT_PREFIX "cmd/regul/tmin"
+#define WEB_CMD_REGUL_TMAX     PIRFC_MQTT_PREFIX "cmd/regul/tmax"
+#define WEB_CMD_REGUL_DELAI_BAS  PIRFC_MQTT_PREFIX "cmd/regul/delai/bas"
+#define WEB_CMD_REGUL_DELAI_HAUT PIRFC_MQTT_PREFIX "cmd/regul/delai/haut"
+#define WEB_CMD_REGUL_DELAI_VERROU PIRFC_MQTT_PREFIX "cmd/regul/delai/verrou"
+#define WEB_CMD_REGUL_DELAI_MINI   PIRFC_MQTT_PREFIX "cmd/regul/delai/mini"
 
 /* Télémétrie publiée par le programme. */
 #define WEB_TELE_TEMP PIRFC_MQTT_PREFIX "tele/temp"

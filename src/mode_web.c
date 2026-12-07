@@ -10,6 +10,10 @@
  *   - publication de la télémétrie (température, humidité, état) et
  *     historisation dans HIST_PATH (purge au-delà de 24 h).
  *
+ * Il héberge aussi le mode REGUL : quand celui-ci est activé depuis
+ * la page, chaque mesure de température alimente la régulation
+ * (regul.h) qui décide de l'allumage et de l'extinction du poêle.
+ *
  * La boucle s'arrête proprement sur SIGINT (Ctrl+C) ou SIGTERM
  * (arrêt du service systemd) : les connexions pigpiod et mosquitto
  * sont refermées avant de rendre la main.
@@ -25,6 +29,7 @@
 #include "mode_web.h"
 #include "pirfc.h"
 #include "pirfc_mqtt.h"
+#include "regul.h"
 
 /* État du poêle publié à la page web. */
 typedef struct {
@@ -35,6 +40,9 @@ typedef struct {
   char frame[MCZ_FRAME_HEXLEN]; /* dernière trame émise */
   int temp;       /* dernière température lue, -1 si inconnue */
   int hum;        /* dernière humidité lue, -1 si inconnue */
+  int regul_on;   /* 1 = régulation REGUL active */
+  regul_config_t regul_cfg; /* seuils et temporisations de la régulation */
+  regul_etat_t regul;      /* état courant de la régulation */
 } web_state_t;
 
 /* Positionné par le gestionnaire d'arrêt : sortie de la boucle web. */
@@ -134,18 +142,31 @@ static void web_historise(const web_state_t* st) {
  * @brief Publie l'état du poêle sur le topic d'état (message retenu).
  *
  * Format JSON, lu par la page web :
- *   {"mode":"man","power":3,"fan":2,"on":true,"frame":"96FB..."}
+ *   {"mode":"man","power":3,"fan":2,"on":true,"frame":"96FB...",
+ *    "regul":{"actif":false,"phase":"veille","tmin":19,"tmax":21,
+ *             "delaiBas":15,"delaiHaut":15,"verrou":60,"dureeMini":60}}
+ *
+ * Les temporisations de la régulation sont publiées en minutes.
  *
  * @param[in] st  État courant à publier.
  */
 static void web_pub_etat(const web_state_t* st) {
-  char payload[160];
+  char payload[320];
 
   snprintf(payload, sizeof(payload),
            "{\"mode\":\"%s\",\"power\":%u,\"fan\":%u,\"on\":%s,"
-           "\"frame\":\"%s\"}",
+           "\"frame\":\"%s\",\"regul\":{\"actif\":%s,\"phase\":\"%s\","
+           "\"tmin\":%d,\"tmax\":%d,\"delaiBas\":%d,\"delaiHaut\":%d,"
+           "\"verrou\":%d,\"dureeMini\":%d}}",
            st->mode_auto ? "auto" : "man", (unsigned)st->power,
-           (unsigned)st->fan, st->on ? "true" : "false", st->frame);
+           (unsigned)st->fan, st->on ? "true" : "false", st->frame,
+           st->regul_on ? "true" : "false",
+           regul_phase(&st->regul, &st->regul_cfg, time(NULL)),
+           st->regul_cfg.temp_min, st->regul_cfg.temp_max,
+           st->regul_cfg.delai_bas_s / 60,
+           st->regul_cfg.delai_haut_s / 60,
+           st->regul_cfg.verrou_s / 60,
+           st->regul_cfg.duree_min_s / 60);
   if (pirfc_mqtt_publish(WEB_TELE_ETAT, payload, 1) != 0) {
     fprintf(stderr, "Publication de l'état impossible.\n");
   }
@@ -188,6 +209,11 @@ static int web_envoi(web_state_t* st, const char* frame) {
 static void web_cmd_mode(web_state_t* st, const char* payload) {
   char frame[MCZ_FRAME_HEXLEN];
 
+  if (st->regul_on != 0) {
+    /* Commande manuelle : l'utilisateur reprend la main. */
+    st->regul_on = 0;
+    printf("Régulation désactivée (commande manuelle).\n");
+  }
   if (strcmp(payload, "auto") == 0 && mcz_frame_mode_auto(0, frame) == 0) {
     printf("Commande web : mode AUTO.\n");
     st->mode_auto = 1;
@@ -252,6 +278,11 @@ static void web_cmd_onoff(web_state_t* st, const char* payload) {
   char frame[MCZ_FRAME_HEXLEN];
   bool on = strcmp(payload, "on") == 0;
 
+  if (st->regul_on != 0) {
+    /* Commande manuelle : l'utilisateur reprend la main. */
+    st->regul_on = 0;
+    printf("Régulation désactivée (commande manuelle).\n");
+  }
   if ((on || strcmp(payload, "off") == 0) &&
       mcz_frame_power(st->fan, st->power, on, frame) == 0) {
     printf("Commande web : %s (P%u, vent %u).\n", on ? "ON" : "OFF",
@@ -262,6 +293,183 @@ static void web_cmd_onoff(web_state_t* st, const char* payload) {
     web_historise(st);
   } else {
     fprintf(stderr, "Commande web on/off invalide : %s\n", payload);
+  }
+}
+
+/**
+ * @brief Allume le poêle pour le compte de la régulation.
+ *
+ * Pilotage manuel à puissance REGUL_POWER et ventilation REGUL_FAN :
+ * la trame est émise via web_envoi, l'état est publié et historisé.
+ *
+ * @param[in,out] st  État mis à jour (P1, vent 3, allumé).
+ */
+static void web_regul_allumer(web_state_t* st) {
+  char frame[MCZ_FRAME_HEXLEN];
+
+  printf("Régulation : allumage (P%d, vent %d).\n", REGUL_POWER, REGUL_FAN);
+  st->mode_auto = 0;
+  st->power = REGUL_POWER;
+  st->fan = REGUL_FAN;
+  st->on = 1;
+  if (mcz_frame_power(st->fan, st->power, true, frame) == 0) {
+    web_envoi(st, frame);
+  } else {
+    fprintf(stderr, "Régulation : trame d'allumage invalide.\n");
+  }
+  web_historise(st);
+}
+
+/**
+ * @brief Éteint le poêle pour le compte de la régulation.
+ *
+ * La trame d'extinction reprend la puissance et la ventilation
+ * courantes (celles posées à l'allumage, sauf réglage entre-temps).
+ *
+ * @param[in,out] st  État mis à jour (éteint).
+ */
+static void web_regul_eteindre(web_state_t* st) {
+  char frame[MCZ_FRAME_HEXLEN];
+
+  printf("Régulation : extinction.\n");
+  st->on = 0;
+  if (mcz_frame_power(st->fan, st->power, false, frame) == 0) {
+    web_envoi(st, frame);
+  } else {
+    fprintf(stderr, "Régulation : trame d'extinction invalide.\n");
+  }
+  web_historise(st);
+}
+
+/**
+ * @brief Commande d'activation de la régulation : "on" ou "off".
+ *
+ * À l'activation, l'état de la régulation repart à zéro ; si le poêle
+ * est déjà allumé, la régulation le considère en fonctionnement et
+ * gérera son extinction. À la désactivation, le poêle est laissé
+ * dans son état courant.
+ *
+ * @param[in,out] st      État mis à jour.
+ * @param[in]     payload "on" ou "off".
+ */
+static void web_cmd_regul(web_state_t* st, const char* payload) {
+  int on = strcmp(payload, "on") == 0;
+
+  if (!on && strcmp(payload, "off") != 0) {
+    fprintf(stderr, "Commande web régulation invalide : %s\n", payload);
+    return;
+  }
+  st->regul_on = on ? 1 : 0;
+  if (on) {
+    regul_init(&st->regul);
+    if (st->on) {
+      st->regul.poele_on = 1;
+      st->regul.allume_le = time(NULL);
+    }
+    printf("Commande web : régulation activée (seuils %d-%d °C).\n",
+           st->regul_cfg.temp_min, st->regul_cfg.temp_max);
+  } else {
+    printf("Commande web : régulation désactivée.\n");
+  }
+  web_pub_etat(st);
+  web_historise(st);
+}
+
+/**
+ * @brief Applique un réglage de la régulation (seuils ou délais).
+ *
+ * Topics acceptés (payload = valeur, en minutes pour les délais) :
+ *   - WEB_CMD_REGUL_TMIN / TMAX : seuils en °C (5..30 / 10..35) ;
+ *   - WEB_CMD_REGUL_DELAI_BAS / HAUT : 1..1440 minutes ;
+ *   - WEB_CMD_REGUL_DELAI_VERROU / MINI : 0..1440 minutes.
+ *
+ * La modification est d'abord appliquée à une copie : elle n'est
+ * conservée que si les réglages restent cohérents (seuil bas strictement
+ * inférieur au seuil haut).
+ *
+ * @param[in,out] st      État mis à jour.
+ * @param[in]     topic   Topic complet reçu.
+ * @param[in]     payload Valeur reçue de la page.
+ */
+static void web_cmd_regul_reglage(web_state_t* st, const char* topic,
+                                  const char* payload) {
+  regul_config_t cfg = st->regul_cfg;
+  long v = strtol(payload, NULL, 10);
+  const char* nom = NULL;
+  const char* erreur = NULL;
+
+  if (strcmp(topic, WEB_CMD_REGUL_TMIN) == 0) {
+    if (v < 5 || v > 30) {
+      erreur = "seuil bas hors plage (5 à 30 °C)";
+    } else {
+      cfg.temp_min = (int)v;
+      nom = "seuil bas";
+    }
+  } else if (strcmp(topic, WEB_CMD_REGUL_TMAX) == 0) {
+    if (v < 10 || v > 35) {
+      erreur = "seuil haut hors plage (10 à 35 °C)";
+    } else {
+      cfg.temp_max = (int)v;
+      nom = "seuil haut";
+    }
+  } else if (strcmp(topic, WEB_CMD_REGUL_DELAI_BAS) == 0) {
+    if (v < 1 || v > 1440) {
+      erreur = "délai hors plage (1 à 1440 minutes)";
+    } else {
+      cfg.delai_bas_s = (int)v * 60;
+      nom = "délai seuil bas";
+    }
+  } else if (strcmp(topic, WEB_CMD_REGUL_DELAI_HAUT) == 0) {
+    if (v < 1 || v > 1440) {
+      erreur = "délai hors plage (1 à 1440 minutes)";
+    } else {
+      cfg.delai_haut_s = (int)v * 60;
+      nom = "délai seuil haut";
+    }
+  } else if (strcmp(topic, WEB_CMD_REGUL_DELAI_VERROU) == 0) {
+    if (v < 0 || v > 1440) {
+      erreur = "verrouillage hors plage (0 à 1440 minutes)";
+    } else {
+      cfg.verrou_s = (int)v * 60;
+      nom = "verrouillage";
+    }
+  } else if (strcmp(topic, WEB_CMD_REGUL_DELAI_MINI) == 0) {
+    if (v < 0 || v > 1440) {
+      erreur = "durée mini hors plage (0 à 1440 minutes)";
+    } else {
+      cfg.duree_min_s = (int)v * 60;
+      nom = "durée mini";
+    }
+  }
+
+  if (nom == NULL || !regul_config_valide(&cfg)) {
+    fprintf(stderr, "Réglage régulation %s refusé : %s\n",
+            nom ? nom : topic, erreur ? erreur : "réglages incohérents");
+    return;
+  }
+  st->regul_cfg = cfg;
+  printf("Commande web : %s de la régulation réglé à %s.\n", nom, payload);
+  web_pub_etat(st);
+  web_historise(st);
+}
+
+/**
+ * @brief Évalue la régulation sur une mesure de température.
+ *
+ * Appelé à chaque lecture DHT11 réussie quand la régulation est
+ * active ; exécute l'action demandée par regul_evaluer.
+ *
+ * @param[in,out] st    État du poêle (régulation incluse).
+ * @param[in]     temp  Température mesurée en degrés Celsius.
+ */
+static void web_regul_mesure(web_state_t* st, int temp) {
+  regul_action_t action;
+
+  action = regul_evaluer(&st->regul, &st->regul_cfg, time(NULL), temp);
+  if (action == REGUL_ALLUMER) {
+    web_regul_allumer(st);
+  } else if (action == REGUL_ETEINDRE) {
+    web_regul_eteindre(st);
   }
 }
 
@@ -286,6 +494,15 @@ static void web_cmd(const char* topic, const char* payload, void* user) {
     web_cmd_reglage(st, topic, payload);
   } else if (strcmp(topic, WEB_CMD_ONOFF) == 0) {
     web_cmd_onoff(st, payload);
+  } else if (strcmp(topic, WEB_CMD_REGUL) == 0) {
+    web_cmd_regul(st, payload);
+  } else if (strcmp(topic, WEB_CMD_REGUL_TMIN) == 0 ||
+             strcmp(topic, WEB_CMD_REGUL_TMAX) == 0 ||
+             strcmp(topic, WEB_CMD_REGUL_DELAI_BAS) == 0 ||
+             strcmp(topic, WEB_CMD_REGUL_DELAI_HAUT) == 0 ||
+             strcmp(topic, WEB_CMD_REGUL_DELAI_VERROU) == 0 ||
+             strcmp(topic, WEB_CMD_REGUL_DELAI_MINI) == 0) {
+    web_cmd_regul_reglage(st, topic, payload);
   } else if (strcmp(topic, WEB_CMD_FRAME) == 0) {
     printf("Commande web : trame brute.\n");
     if (web_envoi(st, payload) != 0) {
@@ -313,7 +530,14 @@ static void web_pub_mesures(int temp, int hum) {
 }
 
 int mode_web(void) {
-  web_state_t st = {0, 1, 1, 0, "", -1, -1}; /* manuel, P1, vent 1, off */
+  /* manuel, P1, vent 1, off ; régulation inactive, réglages par défaut
+     de config.h (état de régulation remis à zéro). */
+  web_state_t st = {0,       1,          1,        0, "",
+                    -1,      -1,         0,
+                    {REGUL_TEMP_MIN, REGUL_TEMP_MAX,
+                     REGUL_SEUIL_BAS_MIN * 60, REGUL_SEUIL_HAUT_MIN * 60,
+                     REGUL_VERROU_MIN * 60, REGUL_DUREE_MINI_MIN * 60},
+                    {0, 0, 0, 0, 0}};
   time_t next_measure = time(NULL);
   time_t next_hist = time(NULL); /* première ligne dès le départ */
   struct sigaction arret;
@@ -362,6 +586,9 @@ int mode_web(void) {
         st.hum = hum;
         web_pub_mesures(temp, hum);
         printf("Température : %d °C   Humidité : %d %%\n", temp, hum);
+        if (st.regul_on != 0) {
+          web_regul_mesure(&st, temp);
+        }
       } else {
         printf("Lecture DHT11 échouée, nouvel essai dans %d s.\n",
                WEB_SENSOR_PERIOD_S);

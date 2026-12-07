@@ -233,7 +233,8 @@ PirfC/
 │   ├── mode_web.h           # Mode 6 : pilotage web (MQTT)
 │   ├── modes_test.h         # Modes de test interactifs (1 à 5)
 │   ├── pirfc.h              # API publique du projet
-│   └── pirfc_mqtt.h         # Client MQTT (échanges avec la page web)
+│   ├── pirfc_mqtt.h         # Client MQTT (échanges avec la page web)
+│   └── regul.h              # Mode REGUL : régulation en température
 ├── src/
 │   ├── main.c               # Point d'entrée et menu principal
 │   ├── console.c            # Saisies clavier des menus
@@ -243,7 +244,10 @@ PirfC/
 │   ├── mqtt.c               # Client MQTT (libmosquitto)
 │   ├── outils.c             # Journalisation CSV des trames reçues
 │   ├── pirfc.c              # Fonctions utilitaires (détection carte, DHT11)
+│   ├── regul.c              # Mode REGUL : régulation en température
 │   └── signal.c             # Émission / réception Manchester (via pigpiod)
+├── tests/
+│   └── test_regul.c         # Tests unitaires du module regul
 ├── web/
 │   ├── index.html           # Page de pilotage (HTML + JS + graphique)
 │   ├── chart.umd.min.js     # Chart.js (graphique, servi localement)
@@ -460,9 +464,12 @@ lancement direct d'un mode : `./build/pirfc web` (mode 6, sans menu).
 | `pirfc/cmd/fan` | page → pirfc | `1`..`5` / `auto` | Ventilation |
 | `pirfc/cmd/onoff` | page → pirfc | `on` / `off` | Émet la trame puissance avec les réglages définis |
 | `pirfc/cmd/frame` | page → pirfc | 21 chiffres hexa | Émission d'une trame brute |
+| `pirfc/cmd/regul` | page → pirfc | `on` / `off` | Active / désactive le mode REGUL |
+| `pirfc/cmd/regul/tmin` / `tmax` | page → pirfc | ex. `19` | Seuils de température de la régulation (°C) |
+| `pirfc/cmd/regul/delai/bas` / `haut` / `verrou` / `mini` | page → pirfc | minutes | Temporisations : allumage, extinction, verrouillage, durée mini |
 | `pirfc/tele/temp` | pirfc → page | ex. `21` | Température DHT11, toutes les 5 s (retenu) |
 | `pirfc/tele/hum` | pirfc → page | ex. `45` | Humidité DHT11, toutes les 5 s (retenu) |
-| `pirfc/tele/etat` | pirfc → page | JSON | État : `{"mode":"man","power":3,"fan":2,"on":true,"frame":"..."}` (retenu) |
+| `pirfc/tele/etat` | pirfc → page | JSON | État : `{"mode":"man","power":3,"fan":2,"on":true,"frame":"...","regul":{...}}` (retenu) |
 
 ### 8.4 Page web
 
@@ -470,8 +477,10 @@ La page (thème sombre épuré, adaptée à une mise en produit avec le
 poêle) propose : état de connexion au broker (pastille « En ligne »),
 mesures en grand format (température / humidité, état Allumé/Éteint),
 boutons de mode **AUTO** / **MANUEL**, segments de **puissance** et de
-**ventilation** (avec auto), boutons **Allumer** / **Éteindre**, le
-graphique 24 h, et une section repliable « Détails techniques » :
+**ventilation** (avec auto), boutons **Allumer** / **Éteindre**, la
+carte **Régulation** (activation du mode REGUL, seuils de température
+et menu repliable des temporisations, en minutes), le graphique 24 h,
+et une section repliable « Détails techniques » :
 état du poêle, dernière trame découpée (identifiant, commande,
 marqueur, checksum), émission d'une trame brute et journal des
 échanges. La page se connecte automatiquement au broker de la
@@ -503,6 +512,31 @@ l'affiche en graphique (Chart.js, servi localement) — température et
 humidité à gauche, puissance et ventilation (escaliers, 0 = OFF,
 6 = ventilation auto) à droite. Le graphique se recharge toutes les
 30 s et reçoit en direct les mesures toutes les 5 s.
+
+### 8.6 Mode REGUL (régulation en température)
+
+Activable depuis la carte **Régulation** de la page, le mode REGUL
+pilote le poêle en mode manuel selon la température ambiante (DHT11) :
+
+- **allumage** : température sous le seuil minimum (19 °C par défaut)
+  pendant 15 minutes continues → allumage à puissance 1, ventilation 3 ;
+- **extinction** : température au-dessus du seuil maximum (21 °C par
+  défaut) pendant 15 minutes continues ;
+- **durée mini** : après un allumage, le poêle fonctionne au moins une
+  heure, même si le seuil maximum est atteint entre-temps ;
+- **verrouillage** : après une extinction, aucun rallumage pendant une
+  heure, même si la température repasse sous le seuil minimum.
+
+Seuils et temporisations sont réglables depuis la page (les délais en
+minutes, 1 à 1440) et publiés dans l'état (`regul` du JSON
+`pirfc/tele/etat`). Une commande manuelle (mode AUTO/MANUEL ou ON/OFF)
+désactive la régulation : l'utilisateur reprend la main. La logique
+(seule la décision, sans E/S) vit dans `src/regul.c`, testée sans
+matériel par `tests/test_regul.c` :
+
+```
+cmake -DPIRFC_BUILD_TESTS=ON .. && cmake --build . && ctest
+```
 
 ## 9. Étapes suivantes
 

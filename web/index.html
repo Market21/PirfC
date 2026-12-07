@@ -167,7 +167,7 @@
   /* ---- Réglages (broker) ---- */
   .reglages { border-style: dashed; }
   .reglages[open] { padding-bottom: 1.25rem; }
-  input[type="text"] {
+  input[type="text"], input[type="number"] {
     background: var(--carte2);
     border: 1px solid var(--bord);
     border-radius: .6rem;
@@ -175,6 +175,24 @@
     font-size: .9rem;
     padding: .5rem .7rem;
   }
+  input[type="number"] { width: 5.5rem; }
+
+  /* ---- Régulation (REGUL) ---- */
+  .sous-reglages { margin-top: .25rem; }
+  .sous-reglages summary {
+    color: var(--gris);
+    font-size: .82rem;
+    cursor: pointer;
+  }
+  .sous-reglages .ligne { margin-top: .75rem; }
+  .sous-reglages .ligne > label {
+    min-width: 14rem;
+    color: var(--texte);
+    font-size: .85rem;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .regul-phase { color: var(--gris); font-size: .85rem; }
 
   /* ---- État technique et trame ---- */
   .champ { display: flex; gap: 1.25rem; flex-wrap: wrap; font-size: .9rem; color: var(--gris); }
@@ -286,6 +304,56 @@
 </section>
 
 <section class="carte">
+  <h2>Régulation</h2>
+
+  <div class="ligne">
+    <label>Mode</label>
+    <button id="btn-regul" class="toggle">Activer</button>
+    <span class="regul-phase" id="regul-phase">inactive</span>
+  </div>
+
+  <div class="ligne">
+    <label>Seuils</label>
+    <input type="number" id="regul-tmin" min="5" max="30" step="1"
+           title="Température minimum (°C)">
+    <span class="regul-phase">°C min</span>
+    <input type="number" id="regul-tmax" min="10" max="35" step="1"
+           title="Température maximum (°C)">
+    <span class="regul-phase">°C max</span>
+    <button id="btn-regul-seuils" class="petit">Appliquer</button>
+  </div>
+
+  <details class="sous-reglages">
+    <summary>Temporisations (minutes)</summary>
+    <div class="ligne">
+      <label>Délai sous le seuil min avant allumage</label>
+      <input type="number" id="regul-delai-bas" min="1" max="1440" step="1">
+    </div>
+    <div class="ligne">
+      <label>Délai au-dessus du seuil max avant extinction</label>
+      <input type="number" id="regul-delai-haut" min="1" max="1440" step="1">
+    </div>
+    <div class="ligne">
+      <label>Verrouillage après extinction</label>
+      <input type="number" id="regul-delai-verrou" min="0" max="1440" step="1">
+    </div>
+    <div class="ligne">
+      <label>Durée de fonctionnement minimale</label>
+      <input type="number" id="regul-delai-mini" min="0" max="1440" step="1">
+    </div>
+    <div class="ligne" style="margin-bottom:0">
+      <button id="btn-regul-delais" class="petit">Appliquer</button>
+    </div>
+  </details>
+
+  <p class="detail">La régulation pilote le poêle en mode manuel :
+  allumage à puissance 1 et ventilation 3 après une durée continue sous
+  le seuil minimum, extinction après une durée continue au-dessus du
+  seuil maximum. Une commande manuelle (mode, ON/OFF) désactive la
+  régulation.</p>
+</section>
+
+<section class="carte">
   <h2>Historique 24 heures</h2>
   <div style="height:15rem; position:relative;">
     <canvas id="graphique"></canvas>
@@ -345,6 +413,13 @@ const TOPICS = {
   cmdFan:   PREFIX + "cmd/fan",
   cmdOnoff: PREFIX + "cmd/onoff",
   cmdFrame: PREFIX + "cmd/frame",
+  cmdRegul: PREFIX + "cmd/regul",
+  cmdRegulTmin: PREFIX + "cmd/regul/tmin",
+  cmdRegulTmax: PREFIX + "cmd/regul/tmax",
+  cmdRegulDelaiBas: PREFIX + "cmd/regul/delai/bas",
+  cmdRegulDelaiHaut: PREFIX + "cmd/regul/delai/haut",
+  cmdRegulDelaiVerrou: PREFIX + "cmd/regul/delai/verrou",
+  cmdRegulDelaiMini: PREFIX + "cmd/regul/delai/mini",
   teleTemp: PREFIX + "tele/temp",
   teleHum:  PREFIX + "tele/hum",
   teleEtat: PREFIX + "tele/etat"
@@ -423,6 +498,58 @@ function afficherEtat(json) {
   marquerSegment("seg-puissance", json.power);
   marquerSegment("seg-ventilation", vent);
   afficherTrame(typeof json.frame === "string" ? json.frame : "");
+  afficherRegul(json.regul);
+}
+
+/* ---- Régulation (REGUL) ---- */
+
+/* Libellés des phases publiées par le programme. */
+const PHASES_REGUL = {
+  "veille": "en veille",
+  "attente-bas": "allumage attendu",
+  "verrouillage": "verrouillage après extinction",
+  "en-chauffe": "en chauffe",
+  "duree-mini": "en chauffe (durée mini)",
+  "arret-proche": "arrêt proche"
+};
+
+/* Met à jour un champ si l'utilisateur n'est pas en train de le
+   modifier (sinon la frappe serait écrasée). */
+function majChamp(id, valeur) {
+  const el = $(id);
+  if (valeur !== undefined && document.activeElement !== el) {
+    el.value = valeur;
+  }
+}
+
+/* Affiche l'état de la régulation publié dans le JSON d'état. */
+function afficherRegul(reg) {
+  const actif = reg && reg.actif === true;
+
+  $("btn-regul").classList.toggle("choisi", actif);
+  $("btn-regul").textContent = actif ? "Désactiver" : "Activer";
+  $("regul-phase").textContent = actif
+    ? (PHASES_REGUL[reg.phase] || reg.phase)
+    : "inactive";
+  if (reg) {
+    majChamp("regul-tmin", reg.tmin);
+    majChamp("regul-tmax", reg.tmax);
+    majChamp("regul-delai-bas", reg.delaiBas);
+    majChamp("regul-delai-haut", reg.delaiHaut);
+    majChamp("regul-delai-verrou", reg.verrou);
+    majChamp("regul-delai-mini", reg.dureeMini);
+  }
+}
+
+/* Publie une valeur si elle est dans la plage ; sinon journalise
+   l'erreur sans rien envoyer. */
+function publierReglage(topic, id, min, max) {
+  const valeur = Number($(id).value);
+  if (!Number.isInteger(valeur) || valeur < min || valeur > max) {
+    journaliser("Valeur invalide (" + min + " à " + max + ") : " + $(id).value);
+    return false;
+  }
+  return publier(topic, String(valeur));
 }
 
 /* ---- Graphique 24 h (historique CSV + points en direct) ---- */
@@ -622,6 +749,24 @@ $("btn-trame").addEventListener("click", () => {
     return;
   }
   publier(TOPICS.cmdFrame, trame);
+});
+
+/* Régulation : activation, seuils de température et temporisations. */
+$("btn-regul").addEventListener("click", () => {
+  const actif = $("btn-regul").classList.contains("choisi");
+  if (publier(TOPICS.cmdRegul, actif ? "off" : "on")) {
+    if (actif) $("btn-regul").classList.remove("choisi");
+  }
+});
+$("btn-regul-seuils").addEventListener("click", () => {
+  publierReglage(TOPICS.cmdRegulTmin, "regul-tmin", 5, 30);
+  publierReglage(TOPICS.cmdRegulTmax, "regul-tmax", 10, 35);
+});
+$("btn-regul-delais").addEventListener("click", () => {
+  publierReglage(TOPICS.cmdRegulDelaiBas, "regul-delai-bas", 1, 1440);
+  publierReglage(TOPICS.cmdRegulDelaiHaut, "regul-delai-haut", 1, 1440);
+  publierReglage(TOPICS.cmdRegulDelaiVerrou, "regul-delai-verrou", 0, 1440);
+  publierReglage(TOPICS.cmdRegulDelaiMini, "regul-delai-mini", 0, 1440);
 });
 
 connecter();

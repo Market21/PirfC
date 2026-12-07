@@ -27,6 +27,7 @@ add_executable(pirfc
     src/mqtt.c
     src/outils.c
     src/pirfc.c
+    src/regul.c
     src/signal.c
 )
 
@@ -54,3 +55,18 @@ set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -O0 -g3")
 # Emplacement de la crosse-compilation éventuelle :
 # pour compiler directement sur le Pi, rien à faire,
 # gcc/arm-linux-gnueabihf-gcc est détecté automatiquement.
+
+# Tests unitaires du module regul (hors build par défaut) :
+#   cmake -DPIRFC_BUILD_TESTS=ON .. && ctest
+option(PIRFC_BUILD_TESTS "Compiler les tests unitaires" OFF)
+if(PIRFC_BUILD_TESTS)
+    add_executable(pirfc_test_regul
+        tests/test_regul.c
+        src/regul.c
+    )
+    target_include_directories(pirfc_test_regul PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    )
+    enable_testing()
+    add_test(NAME regul COMMAND pirfc_test_regul)
+endif()
