@@ -81,6 +81,7 @@
 #define WEB_CMD_FAN   PIRFC_MQTT_PREFIX "cmd/fan"
 #define WEB_CMD_ONOFF PIRFC_MQTT_PREFIX "cmd/onoff"
 #define WEB_CMD_FRAME PIRFC_MQTT_PREFIX "cmd/frame"
+#define WEB_CMD_PRISE PIRFC_MQTT_PREFIX "cmd/prise" /* « groupe canal on|off » */
 
 /* Commandes du mode REGUL : activation et réglages. Les temporisations
    sont exprimées en minutes dans les payloads. */
@@ -93,8 +94,9 @@
 #define WEB_CMD_REGUL_DELAI_MINI   PIRFC_MQTT_PREFIX "cmd/regul/delai/mini"
 
 /* Télémétrie publiée par le programme. */
-#define WEB_TELE_TEMP PIRFC_MQTT_PREFIX "tele/temp"
-#define WEB_TELE_HUM  PIRFC_MQTT_PREFIX "tele/hum"
-#define WEB_TELE_ETAT PIRFC_MQTT_PREFIX "tele/etat"
+#define WEB_TELE_TEMP  PIRFC_MQTT_PREFIX "tele/temp"
+#define WEB_TELE_HUM   PIRFC_MQTT_PREFIX "tele/hum"
+#define WEB_TELE_ETAT  PIRFC_MQTT_PREFIX "tele/etat"
+#define WEB_TELE_PRISES PIRFC_MQTT_PREFIX "tele/prises" /* état des 16 prises */
 
 #endif /* PIRFC_CONFIG_H */

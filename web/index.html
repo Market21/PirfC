@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCZ — Pilotage du poêle</title>
+<title>PirfC — Poêle &amp; prises</title>
 <style>
   :root {
     --fond: #0e1014;
@@ -63,6 +63,16 @@
   }
   .pastille.co { color: var(--vert); }
   .pastille.co::before { background: var(--vert); }
+
+  /* ---- Onglets ---- */
+  .onglets { display: flex; gap: .5rem; max-width: 44rem; margin: 0 auto; }
+  .onglets button { flex: 1; font-size: 1rem; padding: .6rem 1rem; }
+  .onglets button.actif {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #1a1006;
+  }
+  .cache { display: none; }
 
   /* ---- Cartes ---- */
   .carte {
@@ -164,6 +174,28 @@
   .seg button + button { border-left: 1px solid var(--bord); }
   .seg button.actif { background: var(--accent-clair); color: var(--accent); }
 
+  /* ---- Prises Chacon (onglet) ---- */
+  .ligne-prise {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    flex-wrap: wrap;
+    margin-bottom: .9rem;
+  }
+  .ligne-prise > label {
+    min-width: 5.5rem;
+    color: var(--gris);
+    font-size: .8rem;
+    text-transform: uppercase;
+    letter-spacing: .1em;
+  }
+  .prise { min-width: 3.2rem; text-align: center; }
+  .prise.on {
+    background: var(--vert);
+    border-color: var(--vert);
+    color: #07130d;
+  }
+
   /* ---- Réglages (broker) ---- */
   .reglages { border-style: dashed; }
   .reglages[open] { padding-bottom: 1.25rem; }
@@ -241,7 +273,14 @@
   <span class="pastille" id="etat-connexion">Déconnecté</span>
 </header>
 
+<nav class="onglets">
+  <button id="ong-poele" class="actif">Poêle</button>
+  <button id="ong-prises">Prises</button>
+</nav>
+
 <main>
+
+<div id="vue-poele">
 
 <section class="hero">
   <div class="hero-mesures">
@@ -397,6 +436,22 @@
   </div>
 </details>
 
+</div>
+
+<div id="vue-prises" class="cache">
+
+<section class="carte">
+  <h2>Prises Chacon (433,92 MHz)</h2>
+  <div id="grille-prises"></div>
+  <p class="detail">Chaque bouton commande l'adresse du même nom :
+  groupe A-D × canal 1-4, choisie par les sélecteurs au dos de la
+  prise. Vert = dernier ordre « allumée ». Les prises ne renvoient
+  pas d'état : l'affichage repart de zéro à chaque redémarrage du
+  service.</p>
+</section>
+
+</div>
+
 </main>
 
 <footer>PirfC — option de pilotage web pour poêle MCZ (434,5 MHz)</footer>
@@ -413,6 +468,7 @@ const TOPICS = {
   cmdFan:   PREFIX + "cmd/fan",
   cmdOnoff: PREFIX + "cmd/onoff",
   cmdFrame: PREFIX + "cmd/frame",
+  cmdPrise: PREFIX + "cmd/prise",
   cmdRegul: PREFIX + "cmd/regul",
   cmdRegulTmin: PREFIX + "cmd/regul/tmin",
   cmdRegulTmax: PREFIX + "cmd/regul/tmax",
@@ -422,7 +478,8 @@ const TOPICS = {
   cmdRegulDelaiMini: PREFIX + "cmd/regul/delai/mini",
   teleTemp: PREFIX + "tele/temp",
   teleHum:  PREFIX + "tele/hum",
-  teleEtat: PREFIX + "tele/etat"
+  teleEtat: PREFIX + "tele/etat",
+  telePrises: PREFIX + "tele/prises"
 };
 
 let client = null;
@@ -551,6 +608,57 @@ function publierReglage(topic, id, min, max) {
   }
   return publier(topic, String(valeur));
 }
+
+/* ---- Prises Chacon : grille 4 groupes x 4 canaux ---- */
+
+/* Crée les 16 boutons : A1 à D4, groupés par lettre. Un clic publie
+   la commande (le retour d'état MQTT confirme et resynchronise). */
+(function creerGrillePrises() {
+  const grille = $("grille-prises");
+  ["A", "B", "C", "D"].forEach((lettre, g) => {
+    const ligne = document.createElement("div");
+    ligne.className = "ligne-prise";
+    const etiquette = document.createElement("label");
+    etiquette.textContent = "Groupe " + lettre;
+    ligne.appendChild(etiquette);
+    for (let c = 1; c <= 4; c++) {
+      const b = document.createElement("button");
+      b.id = "prise-" + lettre + c;
+      b.className = "prise";
+      b.textContent = lettre + c;
+      b.addEventListener("click", () => {
+        const on = b.classList.contains("on");
+        if (publier(TOPICS.cmdPrise,
+                    (g + 1) + " " + c + " " + (on ? "off" : "on"))) {
+          b.classList.toggle("on", !on);
+        }
+      });
+      ligne.appendChild(b);
+    }
+    grille.appendChild(ligne);
+  });
+})();
+
+/* Applique l'état publié par le programme : {"A1":0,"A2":1,...}. */
+function afficherPrises(etats) {
+  for (const adresse of Object.keys(etats)) {
+    const b = $("prise-" + adresse);
+    if (b) {
+      b.classList.toggle("on", etats[adresse] === 1 || etats[adresse] === true);
+    }
+  }
+}
+
+/* ---- Onglets ---- */
+
+function montrerOnglet(nom) {
+  $("vue-poele").classList.toggle("cache", nom !== "poele");
+  $("vue-prises").classList.toggle("cache", nom !== "prises");
+  $("ong-poele").classList.toggle("actif", nom === "poele");
+  $("ong-prises").classList.toggle("actif", nom === "prises");
+}
+$("ong-poele").addEventListener("click", () => montrerOnglet("poele"));
+$("ong-prises").addEventListener("click", () => montrerOnglet("prises"));
 
 /* ---- Graphique 24 h (historique CSV + points en direct) ---- */
 
@@ -684,7 +792,8 @@ function connecter() {
   client.on("connect", () => {
     setConnexion(true, hote);
     client.subscribe(
-      [TOPICS.teleTemp, TOPICS.teleHum, TOPICS.teleEtat], { qos: 0 });
+      [TOPICS.teleTemp, TOPICS.teleHum, TOPICS.teleEtat,
+       TOPICS.telePrises], { qos: 0 });
     journaliser("Connecté, abonné aux mesures et à l'état.");
   });
   client.on("message", (topic, payload) => {
@@ -700,6 +809,10 @@ function connecter() {
     } else if (topic === TOPICS.teleEtat) {
       try {
         afficherEtat(JSON.parse(msg));
+      } catch (e) { /* ignoré */ }
+    } else if (topic === TOPICS.telePrises) {
+      try {
+        afficherPrises(JSON.parse(msg));
       } catch (e) { /* ignoré */ }
     }
   });

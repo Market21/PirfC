@@ -26,6 +26,7 @@
 #include <time.h>
 
 #include "config.h"
+#include "chacon.h"
 #include "mcz_frame.h"
 #include "mode_web.h"
 #include "oled.h"
@@ -45,6 +46,7 @@ typedef struct {
   int regul_on;   /* 1 = régulation REGUL active */
   regul_config_t regul_cfg; /* seuils et temporisations de la régulation */
   regul_etat_t regul;      /* état courant de la régulation */
+  int prises[CHACON_GROUPES][CHACON_CANAUX]; /* dernier ordre envoyé */
 } web_state_t;
 
 /* Positionné par le gestionnaire d'arrêt : sortie de la boucle web. */
@@ -565,6 +567,81 @@ static void web_regul_mesure(web_state_t* st, int temp) {
 }
 
 /**
+ * @brief Publie l'état des 16 prises Chacon (message retenu).
+ *
+ * Payload JSON lu par la page web, une clé par adresse :
+ *   {"A1":0,"A2":1,...,"D4":0}
+ * Les prises ne renvoient rien : la valeur publiée est le dernier
+ * ordre envoyé, remis à zéro (éteint) au démarrage du programme.
+ *
+ * @param[in] st  État courant (prises incluses).
+ */
+static void web_pub_prises(const web_state_t* st) {
+  char payload[192];
+  int g;
+  int c;
+  int n = 0;
+
+  n = snprintf(payload, sizeof(payload), "{");
+  for (g = 1; g <= CHACON_GROUPES; g++) {
+    for (c = 1; c <= CHACON_CANAUX; c++) {
+      if (n > (int)sizeof(payload) - 16) {
+        break; /* ne peut pas arriver : 16 x 10 caractères maxi */
+      }
+      n += snprintf(payload + n, sizeof(payload) - (size_t)n,
+                    "%s\"%c%d\":%d", (g == 1 && c == 1) ? "" : ",",
+                    'A' + g - 1, c, st->prises[g - 1][c - 1] ? 1 : 0);
+    }
+  }
+  snprintf(payload + n, sizeof(payload) - (size_t)n, "}");
+  if (pirfc_mqtt_publish(WEB_TELE_PRISES, payload, 1) != 0) {
+    fprintf(stderr, "Publication de l'état des prises impossible.\n");
+  }
+}
+
+/**
+ * @brief Commande d'une prise Chacon : payload « groupe canal on|off ».
+ *
+ * Le groupe (1 à 4 = A à D) et le canal (1 à 4) désignent la prise
+ * par ses sélecteurs ; l'état est « on » ou « off ». La commande
+ * radio est émise sur le même émetteur que le poêle (TX_GPIO), l'état
+ * est mémorisé puis publié à la page.
+ *
+ * @param[in,out] st      État mis à jour (prises).
+ * @param[in]     payload « groupe canal on|off », ex. « 1 1 on ».
+ */
+static void web_cmd_prise(web_state_t* st, const char* payload) {
+  char etat[8];
+  int g;
+  int c;
+  int on;
+
+  if (sscanf(payload, "%d %d %7s", &g, &c, etat) != 3 ||
+      g < 1 || g > CHACON_GROUPES || c < 1 || c > CHACON_CANAUX) {
+    fprintf(stderr, "Commande web prise invalide : %s\n", payload);
+    return;
+  }
+  if (strcmp(etat, "on") == 0) {
+    on = 1;
+  } else if (strcmp(etat, "off") == 0) {
+    on = 0;
+  } else {
+    fprintf(stderr, "Commande web prise invalide : %s\n", payload);
+    return;
+  }
+
+  if (pirfc_chacon_send(TX_GPIO, g, c, on) != 0) {
+    fprintf(stderr, "Prise %c%d : émission impossible (pigpiod ?).\n",
+            'A' + g - 1, c);
+    return;
+  }
+  st->prises[g - 1][c - 1] = on;
+  printf("Prise %c%d : %s.\n", 'A' + g - 1, c, on ? "allumée" : "éteinte");
+  fflush(stdout);
+  web_pub_prises(st);
+}
+
+/**
  * @brief Traite une commande reçue de la page web (callback MQTT).
  *
  * Répartit vers le traitement du topic (mode, réglages, ON/OFF,
@@ -594,6 +671,8 @@ static void web_cmd(const char* topic, const char* payload, void* user) {
              strcmp(topic, WEB_CMD_REGUL_DELAI_VERROU) == 0 ||
              strcmp(topic, WEB_CMD_REGUL_DELAI_MINI) == 0) {
     web_cmd_regul_reglage(st, topic, payload);
+  } else if (strcmp(topic, WEB_CMD_PRISE) == 0) {
+    web_cmd_prise(st, payload);
   } else if (strcmp(topic, WEB_CMD_FRAME) == 0) {
     printf("Commande web : trame brute.\n");
     if (web_envoi(st, payload) != 0) {
@@ -628,7 +707,8 @@ int mode_web(void) {
                     {REGUL_TEMP_MIN, REGUL_TEMP_MAX,
                      REGUL_SEUIL_BAS_MIN * 60, REGUL_SEUIL_HAUT_MIN * 60,
                      REGUL_VERROU_MIN * 60, REGUL_DUREE_MINI_MIN * 60},
-                    {0, 0, 0, 0, 0}};
+                    {0, 0, 0, 0, 0},
+                    {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}};
   time_t next_measure = time(NULL);
   time_t next_hist = time(NULL); /* première ligne dès le départ */
   struct sigaction arret;
@@ -693,6 +773,7 @@ int mode_web(void) {
     /* Connexion (re)établie : republier l'état pour la page. */
     if (!was_connected && pirfc_mqtt_connected()) {
       web_pub_etat(&st);
+      web_pub_prises(&st);
     }
     was_connected = pirfc_mqtt_connected();
 
