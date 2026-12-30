@@ -6,12 +6,14 @@
  * local ou SSH) : tests matériels, journal, émission MCZ et pilotage
  * web. Avec l'argument « web », il lance directement le mode 6
  * (pilotage web) — c'est la forme utilisée par le service systemd
- * pirfc.service au démarrage du Raspberry Pi.
+ * pirfc.service au démarrage du Raspberry Pi. Avec « chacon », il
+ * pilote les prises Chacon (balayage des adresses, commande).
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "chacon.h"
 #include "config.h"
 #include "mode_web.h"
 #include "modes_test.h"
@@ -19,9 +21,11 @@
 
 /* Usage en cas d'argument inconnu. */
 static void usage(void) {
-  fprintf(stderr, "Usage : pirfc [web]\n");
+  fprintf(stderr, "Usage : pirfc [web|chacon ...]\n");
   fprintf(stderr, "  sans argument : menu interactif\n");
   fprintf(stderr, "  web           : pilotage web (mode 6)\n");
+  fprintf(stderr, "  chacon scan   : balayage des 16 adresses d'une prise\n");
+  fprintf(stderr, "  chacon on|off [groupe 1-4] [canal 1-4]\n");
 }
 
 /**
@@ -66,6 +70,50 @@ static int menu_choice(void) {
   return choice;
 }
 
+/**
+ * @brief Sous-commande « chacon » : pilotage des prises Chacon.
+ *
+ *   pirfc chacon scan              balayage des 16 adresses possibles
+ *                                  (une commande ON puis OFF par test)
+ *   pirfc chacon on | off          commande directe
+ *
+ * Le groupe et le canal par défaut viennent de config.h (CHACON_GROUPE,
+ * CHACON_CANAL) ; les arguments facultatifs (dans cet ordre) permettent
+ * de viser une autre prise.
+ *
+ * @return EXIT_SUCCESS si l'émission a eu lieu, EXIT_FAILURE sinon.
+ */
+static int pirfc_main_chacon(int argc, char* argv[]) {
+  const char* cmd = argc > 2 ? argv[2] : NULL;
+  int groupe = CHACON_GROUPE;
+  int canal = CHACON_CANAL;
+  int ok = -1;
+
+  /* Surcharges facultatives, dans l'ordre : groupe, canal. */
+  if (argc > 3) {
+    groupe = atoi(argv[3]);
+  }
+  if (argc > 4) {
+    canal = atoi(argv[4]);
+  }
+
+  if (cmd == NULL) {
+    usage();
+    return EXIT_FAILURE;
+  }
+  if (strcmp(cmd, "scan") == 0) {
+    ok = pirfc_chacon_scan(TX_GPIO);
+  } else if (strcmp(cmd, "on") == 0) {
+    ok = pirfc_chacon_send(TX_GPIO, groupe, canal, 1);
+  } else if (strcmp(cmd, "off") == 0) {
+    ok = pirfc_chacon_send(TX_GPIO, groupe, canal, 0);
+  } else {
+    usage();
+    return EXIT_FAILURE;
+  }
+  return ok == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 int main(int argc, char* argv[]) {
   char model[128];
 
@@ -73,6 +121,9 @@ int main(int argc, char* argv[]) {
   if (argc > 1) {
     if (strcmp(argv[1], "web") == 0) {
       return mode_web() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    if (strcmp(argv[1], "chacon") == 0) {
+      return pirfc_main_chacon(argc, argv);
     }
     usage();
     return EXIT_FAILURE;

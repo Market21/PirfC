@@ -23,6 +23,11 @@
 #define OLED_LINES   8     /* lignes de texte (police 5x8) */
 #define OLED_COLS    21    /* caractères par ligne */
 
+/* ---- Prises Chacon (546xx / RSL3660R, code fixe) ------------------ */
+
+#define CHACON_GROUPE 1 /* groupe de la prise (1 = A ... 4 = D) */
+#define CHACON_CANAL  1 /* canal de la prise (1 à 4) */
+
 /* ---- Délais et durées des modes de test -------------------------- */
 
 #define TX_PERIOD_S 3          /* test radio : pause entre deux émissions */
