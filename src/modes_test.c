@@ -22,6 +22,7 @@
 #include "console.h"
 #include "mcz_frame.h"
 #include "modes_test.h"
+#include "oled.h"
 #include "pirfc.h"
 
 /**
@@ -222,10 +223,15 @@ int mode_radio(void) {
  *        une mesure toutes les MODE_DHT11_PERIOD_S secondes pendant
  *        MODE_DHT11_S secondes.
  *
+ * Premier exemple d'affichage OLED : chaque mesure (ou chaque échec de
+ * lecture) est envoyée à l'écran par pirfc_oled_printf. Si l'écran
+ * n'est pas présent, le mode continue sans affichage.
+ *
  * @return 0 en cas de succès, -1 si pigpiod est injoignable.
  */
 int mode_dht11(void) {
   time_t end = time(NULL) + MODE_DHT11_S;
+  int oled_ok;
 
   if (pirfc_dht11_init() != 0) {
     fprintf(stderr,
@@ -236,19 +242,37 @@ int mode_dht11(void) {
   printf("DHT11 initialisé sur GPIO 4 : lecture pendant %d s.\n", MODE_DHT11_S);
   fflush(stdout);
 
+  oled_ok = (pirfc_oled_init() == 0);
+  if (oled_ok) {
+    pirfc_oled_printf(0, "PirfC - DHT11");
+  } else {
+    printf("Écran OLED indisponible (adresse 0x%02X sur i2c-%d) : "
+           "affichage ignoré.\n",
+           OLED_I2C_ADDR, OLED_I2C_BUS);
+  }
+  fflush(stdout);
+
   while (time(NULL) < end) {
     int temp = 0;
     int hum = 0;
 
     if (pirfc_dht11_read(&temp, &hum) == 0) {
       printf("Température : %d °C   Humidité : %d %%\n", temp, hum);
+      if (oled_ok) {
+        pirfc_oled_printf(2, "Temp : %d °C", temp);
+        pirfc_oled_printf(3, "Hum  : %d %%", hum);
+      }
     } else {
       printf("Lecture DHT11 échouée, nouvel essai dans %d s.\n",
              MODE_DHT11_PERIOD_S);
+      if (oled_ok) {
+        pirfc_oled_printf(2, "Lecture DHT11 KO");
+      }
     }
     fflush(stdout);
     sleep(remaining_s(end, MODE_DHT11_PERIOD_S));
   }
+  pirfc_oled_cleanup();
   pirfc_dht11_cleanup();
   printf("Lecture DHT11 terminée (%d s).\n", MODE_DHT11_S);
   return 0;

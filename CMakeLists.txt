@@ -25,6 +25,7 @@ add_executable(pirfc
     src/mode_web.c
     src/modes_test.c
     src/mqtt.c
+    src/oled.c
     src/outils.c
     src/pirfc.c
     src/regul.c

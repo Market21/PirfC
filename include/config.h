@@ -16,6 +16,13 @@
 #define TX_GPIO 17 /* broche physique 11, relié à l'émetteur */
 #define RX_GPIO 27 /* broche physique 13, relié au récepteur */
 
+/* ---- Écran OLED SSD1306 128x64 (I2C) ------------------------------ */
+
+#define OLED_I2C_BUS  1    /* bus des broches SDA/SCL : /dev/i2c-1 */
+#define OLED_I2C_ADDR 0x3C /* adresse I2C usuelle du module Elegoo */
+#define OLED_LINES   8     /* lignes de texte (police 5x8) */
+#define OLED_COLS    21    /* caractères par ligne */
+
 /* ---- Délais et durées des modes de test -------------------------- */
 
 #define TX_PERIOD_S 3          /* test radio : pause entre deux émissions */

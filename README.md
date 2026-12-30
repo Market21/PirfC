@@ -56,14 +56,24 @@ ping dietpi.local
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential cmake gdb git pigpio libpigpio-dev libmosquitto-dev mosquitto mosquitto-clients
+sudo apt install -y build-essential cmake gdb git pigpio libpigpio-dev libmosquitto-dev mosquitto mosquitto-clients i2c-tools
 ```
 
 `build-essential` fournit `gcc`, `make` et les headers libc. `pigpio`
 et `libpigpio-dev` sont nécessaires au lecteur DHT11 (voir section 6).
 `libmosquitto-dev` et `mosquitto` sont nécessaires au pilotage web
-(voir section 8).
+(voir section 9). `i2c-tools` sert à vérifier le bus de l'écran OLED
+(voir section 7).
 DietPi étant basé sur Debian, `apt` fonctionne comme sur Raspberry Pi OS.
+
+L'écran OLED est relié aux broches I2C du Pi : activer l'interface
+une seule fois, puis vérifier après redémarrage.
+
+```bash
+sudo dietpi-config          # Advanced Options → I2C (état : Enabled)
+ls /dev/i2c-1               # le bus doit exister
+sudo i2cdetect -y 1         # l'écran doit apparaître à l'adresse 3c
+```
 
 ---
 
@@ -198,7 +208,7 @@ cmake --build build
 ./build/pirfc
 ```
 
-Sortie attendue (voir section 7 : le programme effectue le test radio
+Sortie attendue (voir section 8 : le programme effectue le test radio
 émission/réception avec des trames aléatoires, boucle infinie :
 `Ctrl+C` pour arrêter) :
 
@@ -232,6 +242,7 @@ PirfC/
 │   ├── mcz_frame.h          # Trames MCZ (puissance, ventilation, modes)
 │   ├── mode_web.h           # Mode 6 : pilotage web (MQTT)
 │   ├── modes_test.h         # Modes de test interactifs (1 à 5)
+│   ├── oled.h               # Écran OLED SSD1306 (I2C via pigpiod)
 │   ├── pirfc.h              # API publique du projet
 │   ├── pirfc_mqtt.h         # Client MQTT (échanges avec la page web)
 │   └── regul.h              # Mode REGUL : régulation en température
@@ -242,6 +253,7 @@ PirfC/
 │   ├── mode_web.c           # Pilotage web (mode 6)
 │   ├── modes_test.c         # Modes de test interactifs (1 à 5)
 │   ├── mqtt.c               # Client MQTT (libmosquitto)
+│   ├── oled.c               # Écran OLED SSD1306 128x64 (I2C)
 │   ├── outils.c             # Journalisation CSV des trames reçues
 │   ├── pirfc.c              # Fonctions utilitaires (détection carte, DHT11)
 │   ├── regul.c              # Mode REGUL : régulation en température
@@ -297,7 +309,67 @@ sudo systemctl enable --now pigpiod   # sur le Pi, une seule fois
   horodatages d'impulsions fournis par pigpiod (checksum vérifié).
 - `src/main.c` : boucle principale — lecture et affichage toutes les 2 s.
 
-## 7. Émission radio (Manchester)
+## 7. Écran OLED (SSD1306, I2C)
+
+Un écran OLED **128x64** à base de **SSD1306** (module Elegoo 0.96") est
+connecté aux broches **SDA/SCL** du Pi. Il est piloté par le même daemon
+**pigpiod** que le DHT11 et la radio (`i2c_open` / `i2c_write_device`) :
+aucune bibliothèque d'écran à installer, le pilote complet est dans
+`src/oled.c`.
+
+### Câblage de l'écran
+
+| OLED | Pi Model B Rev 2 (broche physique) |
+|---|---|
+| VCC | 3,3 V — broche 1 |
+| GND | Masse — broche 9 |
+| SDA | GPIO 2 — broche 3 |
+| SCL | GPIO 3 — broche 5 |
+
+> L'interface I2C doit être activée (section 1.3). Si l'écran ne
+> répond pas, vérifier son adresse avec `i2cdetect -y 1` (usuellement
+> 0x3C, parfois 0x3D) et ajuster `OLED_I2C_ADDR` dans
+> `include/config.h`.
+
+### Afficher des informations
+
+L'écran offre **8 lignes de 21 caractères** (police fixe 5x8). La
+fonction `pirfc_oled_printf` (`include/oled.h`) formate comme `printf`
+et affiche une ligne entière, le reste de la ligne étant effacé :
+
+```c
+if (pirfc_oled_init() == 0) {
+  pirfc_oled_printf(0, "PirfC");
+  pirfc_oled_printf(2, "Temp : %d °C", temp);
+  pirfc_oled_printf(3, "Hum  : %d %%", hum);
+  pirfc_oled_cleanup();  /* à l'arrêt : éteint l'écran */
+}
+```
+
+Les caractères accentués ne sont pas affichables avec cette police
+fixe ; le symbole « ° » est reconnu.
+
+Premier exemple intégré : la **température mesurée** par le DHT11.
+
+- Mode 2 (lecture DHT11) : chaque mesure — ou chaque échec de lecture —
+  est envoyée à l'écran pendant le test.
+- Mode 6 (pilotage web) : l'écran affiche en permanence les mesures
+  et l'état du poêle, rafraîchis à chaque mesure ou commande :
+
+```
+PirfC - Poele
+Poele : Eteint          <- ou « Allume »
+Temp : 20 °C
+Hum  : 63 %
+Puissance : 1
+Ventilation : auto      <- ou « Ventilation : 1 » à « 5 »
+```
+
+Dans les deux cas, un écran absent ou mal câblé n'empêche pas le
+programme de fonctionner : un message signale simplement que
+l'affichage est ignoré.
+
+## 8. Émission radio (Manchester)
 
 `pirfc_signal_send(gpio, trame_hexa)` (implémentée dans `src/signal.c`)
 émet une trame radio sur le GPIO relié à un émetteur OOK 433 MHz :
@@ -393,7 +465,7 @@ La trame brute est reconstruite à partir des données utiles : le
 décodage Manchester étant validé à la réception, elle correspond
 exactement à ce qui a été capté sur l'air.
 
-## 8. Pilotage web (page web + MQTT)
+## 9. Pilotage web (page web + MQTT)
 
 Le **mode 6 du menu** (`6 - Pilotage web (MQTT)`) permet de piloter le
 poêle depuis une page web et de suivre température / humidité en
@@ -409,7 +481,7 @@ Navigateur ──MQTT/WS──> mosquitto (port 9001)
 pirfc (mode 6) ──MQTT──> mosquitto (port 1883)
 ```
 
-### 8.1 Installation sur le Pi (une seule fois)
+### 9.1 Installation sur le Pi (une seule fois)
 
 ```bash
 sudo apt install -y libmosquitto-dev mosquitto-clients
@@ -421,7 +493,7 @@ La configuration ajoute deux listeners au broker : **1883** (MQTT,
 programme C et clients `mosquitto_pub/sub`) et **9001**
 (WebSocket, page web), sans authentification (réseau local de test).
 
-### 8.2 Lancement au démarrage (services systemd)
+### 9.2 Lancement au démarrage (services systemd)
 
 Le programme et la page web démarrent automatiquement à la mise sous
 tension du Pi. Installation (une seule fois, après compilation) :
@@ -445,7 +517,7 @@ Livebox pour les clients DHCP. Elle reste aussi accessible par
 renouveler le bail DHCP (redémarrage du Pi le plus simple).
 Gestion manuelle : `sudo systemctl stop|start|restart pirfc pirfc-web`.
 
-### 8.2 Menu interactif en SSH (sans arrêter le service)
+### 9.2 Menu interactif en SSH (sans arrêter le service)
 
 Le service occupe le MQTT et la radio. Pour retrouver le menu complet
 en SSH, le script fourni met le service en pause le temps de la
@@ -460,7 +532,7 @@ cd ~/PirfC
 puis `sudo systemctl start pirfc`. Le programme accepte aussi le
 lancement direct d'un mode : `./build/pirfc web` (mode 6, sans menu).
 
-### 8.3 Topics MQTT
+### 9.3 Topics MQTT
 
 | Topic | Direction | Payload | Rôle |
 |---|---|---|---|
@@ -476,7 +548,7 @@ lancement direct d'un mode : `./build/pirfc web` (mode 6, sans menu).
 | `pirfc/tele/hum` | pirfc → page | ex. `45` | Humidité DHT11, toutes les 5 s (retenu) |
 | `pirfc/tele/etat` | pirfc → page | JSON | État : `{"mode":"man","power":3,"fan":2,"on":true,"frame":"...","regul":{...}}` (retenu) |
 
-### 8.4 Page web
+### 9.4 Page web
 
 La page (thème sombre épuré, adaptée à une mise en produit avec le
 poêle) propose : état de connexion au broker (pastille « En ligne »),
@@ -495,7 +567,7 @@ machine qui la sert (`ws://<ip-du-pi>:9001`), modifiable dans
 Chaque trame émise sur commande web est aussi journalisée dans
 `trames.log` (comme en mode 5).
 
-### 8.5 Historique et graphique 24 h
+### 9.5 Historique et graphique 24 h
 
 En mode 6, le programme historise ses mesures dans **`mesures.csv`**
 (répertoire d'exécution, créé au démarrage du mode) :
@@ -526,7 +598,7 @@ humidité à gauche, puissance et ventilation (escaliers, 0 = OFF,
 6 = ventilation auto) à droite. Le graphique se recharge toutes les
 30 s et reçoit en direct les mesures toutes les 5 s.
 
-### 8.6 Mode REGUL (régulation en température)
+### 9.6 Mode REGUL (régulation en température)
 
 Activable depuis la carte **Régulation** de la page, le mode REGUL
 pilote le poêle en mode manuel selon la température ambiante (DHT11) :
@@ -551,7 +623,7 @@ matériel par `tests/test_regul.c` :
 cmake -DPIRFC_BUILD_TESTS=ON .. && cmake --build . && ctest
 ```
 
-## 9. Étapes suivantes
+## 10. Étapes suivantes
 
 - Ajouter l'**enregistrement des mesures** dans un fichier CSV ou l'envoi
   à un serveur distant pour une surveillance continue.

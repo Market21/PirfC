@@ -28,6 +28,7 @@
 #include "config.h"
 #include "mcz_frame.h"
 #include "mode_web.h"
+#include "oled.h"
 #include "pirfc.h"
 #include "pirfc_mqtt.h"
 #include "regul.h"
@@ -48,6 +49,9 @@ typedef struct {
 
 /* Positionné par le gestionnaire d'arrêt : sortie de la boucle web. */
 static volatile sig_atomic_t web_stop = 0;
+
+/* Écran OLED détecté : l'affichage y est fait quand il vaut 1. */
+static int web_oled_ok = 0;
 
 /**
  * @brief Gestionnaire d'arrêt : SIGINT (Ctrl+C) ou SIGTERM (systemd).
@@ -212,6 +216,30 @@ static void web_historise(const web_state_t* st) {
  *
  * @param[in] st  État courant à publier.
  */
+/**
+ * @brief Affiche l'état du poêle sur l'écran OLED : allumage,
+ *        puissance et ventilation.
+ *
+ * Complète les mesures DHT11 (lignes 2 et 3, rafraîchies à chaque
+ * mesure) par l'état de pilotage : ligne 1 allumage, ligne 4
+ * puissance, ligne 5 ventilation (valeur 1..5 ou « auto »). Sans
+ * effet si l'écran est absent.
+ *
+ * @param[in] st  État courant du poêle.
+ */
+static void web_oled_etat(const web_state_t* st) {
+  if (!web_oled_ok) {
+    return;
+  }
+  pirfc_oled_printf(1, "Poele : %s", st->on ? "Allume" : "Eteint");
+  pirfc_oled_printf(4, "Puissance : %u", (unsigned)st->power);
+  if (st->fan == WEB_FAN_AUTO) {
+    pirfc_oled_printf(5, "Ventilation : auto");
+  } else {
+    pirfc_oled_printf(5, "Ventilation : %u", (unsigned)st->fan);
+  }
+}
+
 static void web_pub_etat(const web_state_t* st) {
   char payload[320];
 
@@ -232,6 +260,7 @@ static void web_pub_etat(const web_state_t* st) {
   if (pirfc_mqtt_publish(WEB_TELE_ETAT, payload, 1) != 0) {
     fprintf(stderr, "Publication de l'état impossible.\n");
   }
+  web_oled_etat(st);
 }
 
 /**
@@ -604,6 +633,7 @@ int mode_web(void) {
   time_t next_hist = time(NULL); /* première ligne dès le départ */
   struct sigaction arret;
   int was_connected = 0;
+  time_t next_oled_try = time(NULL); /* retry si écran absent au départ */
 
   printf("Pilotage web : broker MQTT %s:%d, mesures DHT11 toutes les "
          "%d s.\n",
@@ -623,6 +653,21 @@ int mode_web(void) {
     return -1;
   }
 
+  /* Écran OLED : même exemple que le mode 2, les mesures y sont
+     affichées en service. S'il est absent, le pilotage continue :
+     au démarrage du Pi, le service peut partir avant que le bus I2C
+     soit prêt, on le retente donc périodiquement dans la boucle. */
+  web_oled_ok = (pirfc_oled_init() == 0);
+  if (web_oled_ok) {
+    pirfc_oled_printf(0, "PirfC - Poele");
+    web_oled_etat(&st);
+  } else {
+    printf("Écran OLED indisponible (adresse 0x%02X sur i2c-%d) : "
+           "nouvel essai dans la boucle de service.\n",
+           OLED_I2C_ADDR, OLED_I2C_BUS);
+  }
+  fflush(stdout);
+
   /* Arrêt propre : Ctrl+C (console) ou systemctl stop (service). */
   memset(&arret, 0, sizeof(arret));
   arret.sa_handler = web_arret;
@@ -631,6 +676,19 @@ int mode_web(void) {
 
   while (!web_stop) {
     pirfc_mqtt_loop(200);
+
+    /* Écran OLED : retenter tant qu'il est absent (cas du démarrage
+       du service avant l'enregistrement du bus I2C par le noyau). */
+    if (!web_oled_ok && time(NULL) >= next_oled_try) {
+      next_oled_try = time(NULL) + 10;
+      if (pirfc_oled_init() == 0) {
+        web_oled_ok = 1;
+        pirfc_oled_printf(0, "PirfC - Poele");
+        web_oled_etat(&st);
+        printf("Écran OLED détecté : affichage activé.\n");
+        fflush(stdout);
+      }
+    }
 
     /* Connexion (re)établie : republier l'état pour la page. */
     if (!was_connected && pirfc_mqtt_connected()) {
@@ -648,6 +706,10 @@ int mode_web(void) {
         st.hum = hum;
         web_pub_mesures(temp, hum);
         printf("Température : %d °C   Humidité : %d %%\n", temp, hum);
+        if (web_oled_ok) {
+          pirfc_oled_printf(2, "Temp : %d °C", temp);
+          pirfc_oled_printf(3, "Hum  : %d %%", hum);
+        }
         if (st.regul_on != 0) {
           web_regul_mesure(&st, temp);
         }
@@ -666,6 +728,7 @@ int mode_web(void) {
   }
 
   pirfc_mqtt_cleanup();
+  pirfc_oled_cleanup();
   pirfc_dht11_cleanup();
   pirfc_signal_cleanup();
   printf("Pilotage web terminé.\n");
